@@ -2,8 +2,10 @@
 
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Download } from 'lucide-react';
+import { FileText, Image as ImageIcon, MessageCircle } from 'lucide-react';
 import { PrintButton } from '@/components/reports/print-button';
+import { downloadReportImage, downloadReportPdf } from '@/lib/report-export';
+import { getStoredWhatsAppClientType, openWhatsAppDirect } from '@/lib/whatsapp-client';
 
 type StudentRow = {
   id: string;
@@ -58,18 +60,9 @@ export default function ClassAttendanceClient({
     router.push(`/admin/reports/class-attendance?${params.toString()}`);
   }
 
-  function handleDownload() {
-    if (!selectedClass) return;
-    const header = [
-      `Class: ${selectedClass.name} ${selectedClass.section}`,
-      `Teacher: ${selectedClass.leadTeacher}`,
-      `Month: ${monthLabel}`,
-      `Total Students: ${totalStudents}`,
-      `Class Present: ${overallPresent} | Class Absent: ${overallAbsent} | Class Leave: ${overallLeave}`,
-      ''
-    ].join('\n');
-
-    const cols = ['#', 'Student Name', ...dayColumns.map(String), 'Total P', 'Total A', 'Total L'];
+  function buildExportPayload() {
+    if (!selectedClass) return null;
+    const cols = ['#', 'Student', ...dayColumns.map(String), 'P', 'A', 'L'];
     const rows = students.map((s, i) => [
       String(s.rollNumber ?? (currentPage - 1) * pageSize + i + 1),
       s.fullName,
@@ -79,14 +72,52 @@ export default function ClassAttendanceClient({
       String(s.totalLeave)
     ]);
 
-    const csv = header + [cols, ...rows].map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `class_attendance_${selectedClass.name}_${selectedClass.section}_${monthLabel.replace(/\s+/g, '_')}_page${currentPage}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    return {
+      title: `Class Attendance Report — ${selectedClass.name} ${selectedClass.section}`,
+      subtitle: monthLabel,
+      meta: [
+        { label: 'Class', value: `${selectedClass.name} ${selectedClass.section}` },
+        { label: 'Teacher', value: selectedClass.leadTeacher },
+        { label: 'Month', value: monthLabel },
+        { label: 'Total Students', value: String(totalStudents) },
+        { label: 'Summary', value: `P: ${overallPresent} | A: ${overallAbsent} | L: ${overallLeave}` },
+      ],
+      columns: cols,
+      rows,
+      fileNameBase: `class_attendance_${selectedClass.name}_${selectedClass.section}_${monthLabel.replace(/\s+/g, '_')}_page${currentPage}`,
+      orientation: 'landscape' as const,
+    };
+  }
+
+  function handleDownloadPdf() {
+    const payload = buildExportPayload();
+    if (payload) downloadReportPdf(payload);
+  }
+
+  function handleDownloadImage() {
+    const payload = buildExportPayload();
+    if (payload) downloadReportImage(payload);
+  }
+
+  function handleWhatsAppShare() {
+    if (!selectedClass) return;
+    const msg = [
+      `📅 *Manarah Institute - Class Attendance*`,
+      `🏫 *Class:* ${selectedClass.name} ${selectedClass.section}`,
+      `👨‍🏫 *Teacher:* ${selectedClass.leadTeacher}`,
+      `📆 *Month:* ${monthLabel}`,
+      `👥 *Students:* ${totalStudents}`,
+      ``,
+      `✅ Total Present: ${overallPresent}`,
+      `❌ Total Absent: ${overallAbsent}`,
+      `📋 Total Leave: ${overallLeave}`,
+    ].join('\n');
+
+    openWhatsAppDirect({
+      phone: '',
+      message: msg,
+      clientType: getStoredWhatsAppClientType(),
+    });
   }
 
   return (
@@ -163,14 +194,31 @@ export default function ClassAttendanceClient({
                 <span><span className="font-semibold">Students:</span> {totalStudents}</span>
               </div>
             </div>
-            <div className="flex items-center gap-2 flex-shrink-0">
-              <PrintButton label="Print / PDF" orientation="landscape" />
+            <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+              <PrintButton label="Print" orientation="landscape" />
               <button
-                onClick={handleDownload}
-                className="flex items-center gap-2 rounded-xl bg-[#1F5A5C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1b5e62] transition"
+                type="button"
+                onClick={handleDownloadPdf}
+                className="flex items-center gap-1.5 rounded-xl bg-[#1F5A5C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1b5e62] transition"
               >
-                <Download className="h-4 w-4" />
-                CSV (Page)
+                <FileText className="h-4 w-4" />
+                PDF
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadImage}
+                className="flex items-center gap-1.5 rounded-xl bg-[#334155] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1e293b] transition"
+              >
+                <ImageIcon className="h-4 w-4" />
+                Image
+              </button>
+              <button
+                type="button"
+                onClick={handleWhatsAppShare}
+                className="flex items-center gap-1.5 rounded-xl bg-[#25D366] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1da851] transition"
+              >
+                <MessageCircle className="h-4 w-4" />
+                WhatsApp
               </button>
             </div>
           </div>

@@ -18,7 +18,7 @@ function parseDate(input?: string, fallback?: Date) {
 
 function dateKey(date: Date | string) {
   const value = date instanceof Date ? date : new Date(date);
-  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+  return `${value.getUTCFullYear()}-${String(value.getUTCMonth() + 1).padStart(2, '0')}-${String(value.getUTCDate()).padStart(2, '0')}`;
 }
 
 function statusCode(status?: 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED') {
@@ -61,7 +61,13 @@ const SURAH_NAMES: Record<number, string> = {
 type SectionData = { range: string; kaifiyat: string; tajweed: string; hifz: string };
 type SimpleClass = { id: string; name: string; section: string };
 type ClassTeacherLink = { isClassLead: boolean; teacher: { user: { fullName: string } } };
-type ReportStudent = { id: string; user: { fullName: string }; admissionNo: string | null };
+type ReportStudent = {
+  id: string;
+  user: { fullName: string };
+  admissionNo: string | null;
+  whatsApp?: string | null;
+  guardianPhone?: string | null;
+};
 type ReportSelectedStudent = ReportStudent & {
   class: (SimpleClass & { teacherLinks: ClassTeacherLink[] }) | null;
   classId?: string | null;
@@ -313,6 +319,8 @@ async function loadReportViaPrisma(params: {
           rollNumber: true,
           fatherName: true,
           admissionNo: true,
+          whatsApp: true,
+          guardianPhone: true,
           user: { select: { fullName: true } }
         }
       })
@@ -359,6 +367,8 @@ async function loadReportViaPrisma(params: {
         {
           id: selectedStudentRaw.id,
           admissionNo: selectedStudentRaw.admissionNo,
+          whatsApp: selectedStudentRaw.whatsApp,
+          guardianPhone: selectedStudentRaw.guardianPhone,
           user: { fullName: selectedStudentRaw.user.fullName }
         },
         selectedClassWithTeacher
@@ -470,7 +480,7 @@ async function loadReportViaRest(params: {
 
   let selectedStudentRaw = null;
   if (selectedStudentId) {
-    const raw = await supabaseRest<any>('Student', { select: 'id,classId,rollNumber,fatherName,userId,admissionNo', id: `eq.${selectedStudentId}`, limit: '1' }).then(r => r[0]);
+    const raw = await supabaseRest<any>('Student', { select: 'id,classId,rollNumber,fatherName,userId,admissionNo,whatsApp,guardianPhone', id: `eq.${selectedStudentId}`, limit: '1' }).then(r => r[0]);
     if (raw) {
       const u = await supabaseRest<any>('User', { select: 'fullName', id: `eq.${raw.userId}`, limit: '1' }).then(r => r[0]);
       selectedStudentRaw = { ...raw, user: { fullName: u?.fullName ?? '' } };
@@ -515,6 +525,8 @@ async function loadReportViaRest(params: {
         {
           id: selectedStudentRaw.id,
           admissionNo: selectedStudentRaw.admissionNo,
+          whatsApp: selectedStudentRaw.whatsApp,
+          guardianPhone: selectedStudentRaw.guardianPhone,
           user: { fullName: selectedStudentRaw.user.fullName }
         },
         selectedClassWithTeacher
@@ -789,8 +801,15 @@ export default async function IndividualCompleteReportPage({ searchParams }: Pag
               }))}
               studentName={selectedStudent.user.fullName}
               className={selectedStudent.class ? `${selectedStudent.class.name} ${selectedStudent.class.section}` : 'Unassigned'}
+              teacherName={teacherName}
               fromLabel={formatDateLabel(fromDate)}
               toLabel={formatDateLabel(toDateBoundary)}
+              whatsApp={selectedStudent.whatsApp}
+              guardianPhone={selectedStudent.guardianPhone}
+              totalPresent={totalPresent}
+              totalAbsent={totalAbsent}
+              totalLeave={totalLeave}
+              totalHoliday={totalHoliday}
             />
           </div>
           <div className="hidden print:block border-b border-[#e5e7eb] pb-2 mb-3">

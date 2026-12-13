@@ -71,22 +71,24 @@ const calendarStatusStyle: Record<AttendanceStatus, { cell: string; dot: string 
 };
 
 function fmtDate(date: Date) {
-  return date.toISOString().slice(0, 10);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 function rangeStart(date: string, daysBack: number) {
-  const base = new Date(date);
+  const { year, month, day } = parseDateParts(date);
+  const base = new Date(year, month - 1, day);
   base.setDate(base.getDate() - daysBack);
   return fmtDate(base);
 }
 
 function monthStart(date: string) {
-  return `${new Date(date).toISOString().slice(0, 7)}-01`;
+  const { year, month } = parseDateParts(date);
+  return `${year}-${String(month).padStart(2, '0')}-01`;
 }
 
 function monthEnd(date: string) {
-  const base = new Date(date);
-  return fmtDate(new Date(base.getFullYear(), base.getMonth() + 1, 0));
+  const { year, month } = parseDateParts(date);
+  return fmtDate(new Date(year, month, 0));
 }
 
 function daysInMonth(year: number, month: number) {
@@ -123,7 +125,7 @@ export default function TeacherAttendancePage() {
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [students, setStudents] = useState<StudentItem[]>([]);
   const [selectedClassId, setSelectedClassId] = useState('');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => fmtDate(new Date()));
   const [staffMonth, setStaffMonth] = useState(() => {
     const today = new Date();
     return new Date(today.getFullYear(), today.getMonth(), 1);
@@ -197,14 +199,14 @@ export default function TeacherAttendancePage() {
 
     try {
       const [dailyRes, weeklyRes, monthlyRes] = await Promise.all([
-        fetch(`/api/attendance?classId=${selectedClassId}&date=${date}`),
-        fetch(`/api/attendance?classId=${selectedClassId}&from=${rangeStart(date, 6)}&to=${date}`),
-        fetch(`/api/attendance?classId=${selectedClassId}&from=${monthStart(date)}&to=${monthEnd(date)}`)
+        fetch(`/api/attendance?classId=${selectedClassId}&date=${date}`, { cache: 'no-store' }),
+        fetch(`/api/attendance?classId=${selectedClassId}&from=${rangeStart(date, 6)}&to=${date}`, { cache: 'no-store' }),
+        fetch(`/api/attendance?classId=${selectedClassId}&from=${monthStart(date)}&to=${monthEnd(date)}`, { cache: 'no-store' })
       ]);
       const [myDailyStaffRes, myWeeklyStaffRes, myMonthlyStaffRes] = await Promise.all([
-        fetch(`/api/staff-attendance?date=${date}`),
-        fetch(`/api/staff-attendance?from=${rangeStart(date, 6)}&to=${date}`),
-        fetch(`/api/staff-attendance?from=${fmtDate(staffMonth)}&to=${fmtDate(new Date(staffMonth.getFullYear(), staffMonth.getMonth() + 1, 0))}`)
+        fetch(`/api/staff-attendance?date=${date}`, { cache: 'no-store' }),
+        fetch(`/api/staff-attendance?from=${rangeStart(date, 6)}&to=${date}`, { cache: 'no-store' }),
+        fetch(`/api/staff-attendance?from=${fmtDate(staffMonth)}&to=${fmtDate(new Date(staffMonth.getFullYear(), staffMonth.getMonth() + 1, 0))}`, { cache: 'no-store' })
       ]);
 
       const dailyJson = await dailyRes.json();
@@ -491,7 +493,7 @@ export default function TeacherAttendancePage() {
     month: 'long',
     year: 'numeric'
   });
-  const todayString = new Date().toISOString().slice(0, 10);
+  const todayString = fmtDate(new Date());
 
   return (
     <div className="-mx-4 -my-6 min-h-screen space-y-4 bg-[#F4F7F8] px-4 py-5 pb-36 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
@@ -517,6 +519,25 @@ export default function TeacherAttendancePage() {
           </select>
 
           <input type="date" className={inputBase} value={date} onChange={(e) => setDate(e.target.value)} />
+
+          {selectedClassId && (
+            <div className={`flex items-center justify-between rounded-2xl border px-3.5 py-2 text-xs font-bold ${dailyRows.length > 0 ? 'border-[#bbf7d0] bg-[#dcfce7] text-[#166534]' : 'border-[#fde68a] bg-[#fef3c7] text-[#92400e]'}`}>
+              <span>
+                {dailyRows.length > 0
+                  ? `✓ Saved for ${date} (${dailyRows.length} student${dailyRows.length === 1 ? '' : 's'})`
+                  : `Not saved yet for ${date}`}
+              </span>
+              {date !== fmtDate(new Date(Date.now() - 86400000)) && (
+                <button
+                  type="button"
+                  onClick={() => setDate(fmtDate(new Date(Date.now() - 86400000)))}
+                  className="underline hover:opacity-80"
+                >
+                  View Yesterday
+                </button>
+              )}
+            </div>
+          )}
 
           <button type="button" onClick={markAllPresent} className="h-12 rounded-2xl border border-[#CFE4E1] bg-[#E6F4F1] px-4 text-sm font-black text-[#007A70] transition active:scale-[0.98]">
             Mark All Present

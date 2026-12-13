@@ -27,9 +27,11 @@ import {
   RotateCcw,
   ArrowRight,
   Clock,
-  UserCheck
+  UserCheck,
+  MessageCircle
 } from 'lucide-react';
 import { SURAH_LIST, getSurahById, resolveSurah, type Surah } from '@/lib/quran';
+import { cleanWhatsAppPhone, getStoredWhatsAppClientType, openWhatsAppDirect } from '@/lib/whatsapp-client';
 
 type ClassItem = {
   id: string;
@@ -50,7 +52,13 @@ type ProgressItem = {
   notes: string | null;
   studentId: string;
   classId: string;
-  student: { id: string; admissionNo?: string; user: { fullName: string } };
+  student: {
+    id: string;
+    admissionNo?: string;
+    whatsApp?: string | null;
+    guardianPhone?: string | null;
+    user: { fullName: string };
+  };
   class: { id: string; name: string; section: string };
 };
 
@@ -378,11 +386,11 @@ export default function TeacherProgressPage() {
     });
   }, [progress, reportDate, reportQuery]);
 
-  // Previous Sabaq from history
+  // Previous Sabaq from history (for the currently selected student)
   const previousReport = useMemo(() => {
-    if (!progress.length) return null;
-    return progress[0];
-  }, [progress]);
+    if (!progress.length || !form.studentId) return null;
+    return progress.find((item) => item.studentId === form.studentId) ?? null;
+  }, [progress, form.studentId]);
 
   const previousSabaqLabel = useMemo(() => {
     if (!previousReport) return null;
@@ -514,12 +522,11 @@ export default function TeacherProgressPage() {
   }, [addNotice, form.classId]);
 
   const loadProgressData = useCallback(async () => {
-    if (!form.classId && !form.studentId) return;
+    if (!form.classId) return;
 
     try {
       const params = new URLSearchParams();
-      if (form.classId) params.set('classId', form.classId);
-      if (form.studentId) params.set('studentId', form.studentId);
+      params.set('classId', form.classId);
 
       const response = await fetch(`/api/progress?${params.toString()}`, { cache: 'no-store' });
       if (!response.ok) {
@@ -533,7 +540,7 @@ export default function TeacherProgressPage() {
     } catch {
       addNotice('error', 'Failed to load progress records.');
     }
-  }, [form.classId, form.studentId, addNotice]);
+  }, [form.classId, addNotice]);
 
   useEffect(() => {
     void loadBaseData();
@@ -1930,6 +1937,35 @@ export default function TeacherProgressPage() {
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       <span>Edit</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const waPhone = cleanWhatsAppPhone(item.student.whatsApp || item.student.guardianPhone);
+                        const sabqiLabel = getSectionLabelFromNotes(item.notes, 'sabqi');
+                        const manzilLabel = getSectionLabelFromNotes(item.notes, 'manzil');
+                        const lines = [
+                          `📖 *Manarah Institute - Daily Progress Report*`,
+                          `👤 *Student:* ${item.student.user.fullName}`,
+                          `🏫 *Class:* ${item.class.name} ${item.class.section}`,
+                          `📅 *Date:* ${formatDateYMD(item.date)}`,
+                          ``,
+                          `📘 *Sabaq:* ${sabaqLabel}`,
+                          ...(sabqiLabel !== '-' ? [`📗 *Sabqi:* ${sabqiLabel}`] : []),
+                          ...(manzilLabel !== '-' ? [`📙 *Manzil:* ${manzilLabel}`] : []),
+                          `📊 *Mistakes:* ${mistakes}${parsed?.overall ? ` | *Grade:* ${parsed.overall}` : ''}`,
+                        ];
+                        openWhatsAppDirect({
+                          phone: waPhone,
+                          message: lines.join('\n'),
+                          clientType: getStoredWhatsAppClientType(),
+                        });
+                      }}
+                      className="inline-flex items-center justify-center rounded-xl border border-[#bbf7d0] bg-[#25D366] px-2.5 py-2 text-xs font-bold text-white transition hover:bg-[#1da851] active:scale-95"
+                      title="Send on WhatsApp"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
                     </button>
 
                     <button

@@ -8,6 +8,20 @@ import { progressCreateSchema } from '@/lib/validators';
 
 export const dynamic = 'force-dynamic';
 
+function parseUtcDayRange(dateStr: string) {
+  const match = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  let start: Date;
+  if (match) {
+    start = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0));
+  } else {
+    const raw = new Date(dateStr);
+    start = new Date(Date.UTC(raw.getUTCFullYear(), raw.getUTCMonth(), raw.getUTCDate(), 0, 0, 0, 0));
+  }
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 1);
+  return { start, end };
+}
+
 function jsonNoStore(body: unknown, init?: ResponseInit) {
   const response = NextResponse.json(body, init);
   response.headers.set('Cache-Control', 'no-store, no-cache, max-age=0, must-revalidate');
@@ -243,14 +257,17 @@ export async function GET(request: Request) {
   if (auth.session.role === UserRole.TEACHER) {
     const scope = await getTeacherScope(auth.session.id);
     if (!scope) return jsonNoStore({ error: 'Teacher profile missing' }, { status: 400 });
+    if (classId && !scope.classIds.includes(classId)) {
+      return jsonNoStore([]);
+    }
+    const dateRange = date ? parseUtcDayRange(date) : undefined;
 
     const records = await prisma.studentProgress.findMany({
-      take: 100,
+      take: 200,
       where: {
         classId: classId ? classId : { in: scope.classIds },
         studentId,
-        date: date ? new Date(date) : undefined,
-        teacherId: scope.teacherId
+        date: dateRange ? { gte: dateRange.start, lt: dateRange.end } : undefined
       },
       include: {
         student: { include: { user: true } },
@@ -562,6 +579,8 @@ export async function POST(request: Request) {
       revalidatePath('/student');
       revalidatePath('/student/notifications');
       revalidatePath('/teacher/progress');
+      revalidatePath('/admin/reports');
+      revalidatePath('/admin/reports/individual-complete');
     } catch {}
 
     return jsonNoStore(progress, { status: 201 });

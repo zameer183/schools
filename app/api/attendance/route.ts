@@ -1,9 +1,32 @@
 import { UserRole } from '@prisma/client';
 import { NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { ensureApiRole } from '@/lib/rbac';
 import { hasTeacherAccessByUserId } from '@/lib/teacher-access';
 import { attendanceSchema } from '@/lib/validators';
+
+export const dynamic = 'force-dynamic';
+
+function jsonNoStore(body: unknown, init?: ResponseInit) {
+  const response = NextResponse.json(body, init);
+  response.headers.set('Cache-Control', 'no-store, no-cache, max-age=0, must-revalidate');
+  return response;
+}
+
+function parseUtcDayRange(dateStr: string) {
+  const match = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  let start: Date;
+  if (match) {
+    start = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0));
+  } else {
+    const raw = new Date(dateStr);
+    start = new Date(Date.UTC(raw.getUTCFullYear(), raw.getUTCMonth(), raw.getUTCDate(), 0, 0, 0, 0));
+  }
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 1);
+  return { start, end };
+}
 
 export async function GET(request: Request) {
   const auth = await ensureApiRole([UserRole.ADMIN, UserRole.TEACHER, UserRole.PARENT, UserRole.STUDENT]);
@@ -21,32 +44,32 @@ export async function GET(request: Request) {
   const date = searchParams.get('date');
   const from = searchParams.get('from') ?? undefined;
   const to = searchParams.get('to') ?? undefined;
-  const requestedLimit = Number(searchParams.get('limit') ?? 200);
-  const take = Number.isFinite(requestedLimit) ? Math.min(Math.max(Math.trunc(requestedLimit), 1), 500) : 200;
-  const fromDate = from ? new Date(from) : undefined;
-  const toDate = to ? new Date(to) : undefined;
-  if (toDate) toDate.setHours(23, 59, 59, 999);
+  const fromRange = from ? parseUtcDayRange(from) : undefined;
+  const toRange = to ? parseUtcDayRange(to) : undefined;
+  const dateRange = date ? parseUtcDayRange(date) : undefined;
+
+  const dateFilter = dateRange
+    ? { gte: dateRange.start, lt: dateRange.end }
+    : (fromRange || toRange)
+      ? {
+          ...(fromRange ? { gte: fromRange.start } : {}),
+          ...(toRange ? { lt: toRange.end } : {})
+        }
+      : undefined;
 
   if (auth.session.role === UserRole.STUDENT) {
     const student = await prisma.student.findUnique({ where: { userId: auth.session.id }, select: { id: true } });
-    if (!student) return NextResponse.json([]);
+    if (!student) return jsonNoStore([]);
     const records = await prisma.attendance.findMany({
       take: 100,
       where: {
         studentId: student.id,
-        date: date
-          ? new Date(date)
-          : (fromDate || toDate)
-            ? {
-                ...(fromDate ? { gte: fromDate } : {}),
-                ...(toDate ? { lte: toDate } : {})
-              }
-            : undefined
+        date: dateFilter
       },
       include: { student: { include: { user: true } }, class: true },
       orderBy: { date: 'desc' }
     });
-    return NextResponse.json(records);
+    return jsonNoStore(records);
   }
 
   if (auth.session.role === UserRole.PARENT) {
@@ -54,26 +77,19 @@ export async function GET(request: Request) {
       where: { userId: auth.session.id },
       select: { children: { select: { studentId: true } } }
     });
-    if (!parent) return NextResponse.json([]);
+    if (!parent) return jsonNoStore([]);
     const childIds = parent.children.map((c) => c.studentId);
     const effectiveStudentId = studentId && childIds.includes(studentId) ? studentId : undefined;
     const studentFilter = effectiveStudentId ? { studentId: effectiveStudentId } : { studentId: { in: childIds } };
     const records = await prisma.attendance.findMany({
       where: {
         ...studentFilter,
-        date: date
-          ? new Date(date)
-          : (fromDate || toDate)
-            ? {
-                ...(fromDate ? { gte: fromDate } : {}),
-                ...(toDate ? { lte: toDate } : {})
-              }
-            : undefined
+        date: dateFilter
       },
       include: { student: { include: { user: true } }, class: true },
       orderBy: { date: 'desc' }
     });
-    return NextResponse.json(records);
+    return jsonNoStore(records);
   }
 
   let teacherClassIds: string[] | null = null;
@@ -92,26 +108,26 @@ export async function GET(request: Request) {
         ...teacher.subjects.map((item) => item.classId)
       ])
     );
+    if (classId && !teacherClassIds.includes(classId)) {
+      return jsonNoStore([]);
+    }
   }
+
+  const resolvedClassFilter = teacherClassIds
+    ? (classId ? classId : { in: teacherClassIds })
+    : classId;
 
   const records = await prisma.attendance.findMany({
     where: {
-      classId: teacherClassIds ? { in: teacherClassIds } : classId,
+      classId: resolvedClassFilter,
       studentId,
-      date: date
-        ? new Date(date)
-        : (fromDate || toDate)
-          ? {
-              ...(fromDate ? { gte: fromDate } : {}),
-              ...(toDate ? { lte: toDate } : {})
-            }
-          : undefined
+      date: dateFilter
     },
     include: { student: { include: { user: true } }, class: true },
     orderBy: { date: 'desc' }
-    });
+  });
 
-  return NextResponse.json(records);
+  return jsonNoStore(records);
 }
 
 export async function POST(request: Request) {
@@ -154,13 +170,15 @@ export async function POST(request: Request) {
     }
   }
 
+  const { start: normalizedDate } = parseUtcDayRange(parsed.data.date);
+
   const result = await prisma.$transaction(
     parsed.data.records.map((record) =>
       prisma.attendance.upsert({
         where: {
           studentId_date: {
             studentId: record.studentId,
-            date: new Date(parsed.data.date)
+            date: normalizedDate
           }
         },
         update: {
@@ -172,7 +190,7 @@ export async function POST(request: Request) {
         create: {
           studentId: record.studentId,
           classId: parsed.data.classId,
-          date: new Date(parsed.data.date),
+          date: normalizedDate,
           status: record.status,
           remarks: record.remarks,
           markedById: teacher?.id
@@ -181,7 +199,16 @@ export async function POST(request: Request) {
     )
   );
 
-  return NextResponse.json(result, { status: 201 });
+  try {
+    revalidatePath('/teacher/attendance');
+    revalidatePath('/admin/attendance');
+    revalidatePath('/admin/reports');
+    revalidatePath('/admin/reports/individual-attendance');
+    revalidatePath('/admin/reports/class-attendance');
+    revalidatePath('/admin/reports/individual-complete');
+  } catch {}
+
+  return jsonNoStore(result, { status: 201 });
 }
 
 export async function DELETE(request: Request) {
@@ -228,5 +255,5 @@ export async function DELETE(request: Request) {
   }
 
   await prisma.attendance.delete({ where: { id } });
-  return NextResponse.json({ success: true });
+  return jsonNoStore({ success: true });
 }

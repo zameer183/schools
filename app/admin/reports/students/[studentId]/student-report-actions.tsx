@@ -1,6 +1,7 @@
 'use client';
 
 import { Download, MessageCircle, Printer } from 'lucide-react';
+import { cleanWhatsAppPhone, getStoredWhatsAppClientType, openWhatsAppDirect } from '@/lib/whatsapp-client';
 
 export function StudentReportDetailActions({
   studentId,
@@ -39,15 +40,15 @@ export function StudentReportDetailActions({
   latestHifzTotal: number;
   examCount: number;
 }) {
-  const waPhone = whatsApp?.trim() || guardianPhone?.trim() || null;
-  const hasWaPhone = Boolean(waPhone);
+  const waPhone = cleanWhatsAppPhone(whatsApp?.trim() || guardianPhone?.trim());
+  const hasWaPhone = waPhone.length >= 7;
 
   const handlePrint = () => {
     window.print();
   };
 
   const handleShare = () => {
-    if (!waPhone) return;
+    if (!hasWaPhone) return;
     const message = `📋 Student Report — ${studentName}
 🏫 Class: ${className} | Admission: ${admissionNo}
 
@@ -63,8 +64,11 @@ export function StudentReportDetailActions({
 
 📊 Exam Results: ${examCount} recorded`;
 
-    const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    openWhatsAppDirect({
+      phone: waPhone,
+      message,
+      clientType: getStoredWhatsAppClientType(),
+    });
   };
 
   return (

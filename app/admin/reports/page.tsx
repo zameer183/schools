@@ -1,5 +1,4 @@
 import { prisma } from '@/lib/prisma';
-import { unstable_cache } from 'next/cache';
 import {
   Users, GraduationCap, BookOpen, BarChart3,
   Download, FileText, ClipboardCheck, FileSpreadsheet,
@@ -98,8 +97,11 @@ function TemplateCard({ href, icon, title, description, accent = false }: {
   );
 }
 
-const getCachedReportsData = unstable_cache(
-  async (selectedClassIdRaw: string, selectedStudentIdRaw: string, selectedPeriod: string) => {
+const getCachedReportsData = async (
+  selectedClassIdRaw: string,
+  selectedStudentIdRaw: string,
+  selectedPeriod: string
+) => {
     const monthStart = new Date();
     monthStart.setDate(1);
     monthStart.setHours(0, 0, 0, 0);
@@ -198,10 +200,7 @@ const getCachedReportsData = unstable_cache(
       selectedStudentId,
       selectedPeriod
     };
-  },
-  ['admin-reports-page'],
-  { revalidate: 30 }
-);
+};
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 

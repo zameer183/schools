@@ -2,8 +2,10 @@
 
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight, Download, Share2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText, Image as ImageIcon, MessageCircle } from 'lucide-react';
 import { PrintButton } from '@/components/reports/print-button';
+import { downloadReportImage, downloadReportPdf } from '@/lib/report-export';
+import { cleanWhatsAppPhone, getStoredWhatsAppClientType, openWhatsAppDirect } from '@/lib/whatsapp-client';
 
 type AttendanceRecord = {
   date: string;
@@ -45,6 +47,10 @@ function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
 }
 
+function toUtcDateStr(date: Date) {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
 function toLocalDateStr(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
@@ -73,12 +79,13 @@ export default function AttendanceReportClient({
   const adjustedFirst = firstDay === 0 ? 6 : firstDay - 1;
   const monthName = monthStart.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
-  // Build record map for current month
+  // Build record map for current month (using UTC date keys for DB timestamps)
   const recordMap = new Map<string, AttendanceRecord>();
+  const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
   for (const r of attendance) {
-    const d = new Date(r.date);
-    if (d >= monthStart && d <= monthEnd) {
-      recordMap.set(toLocalDateStr(d), r);
+    const key = toUtcDateStr(new Date(r.date));
+    if (key.startsWith(monthPrefix)) {
+      recordMap.set(key, r);
     }
   }
 
@@ -95,7 +102,7 @@ export default function AttendanceReportClient({
   ];
 
   const todayStr = toLocalDateStr(new Date());
-  const waPhone = (selectedStudent?.whatsApp || selectedStudent?.guardianPhone || '').replace(/[^0-9+]/g, '');
+  const waPhone = cleanWhatsAppPhone(selectedStudent?.whatsApp || selectedStudent?.guardianPhone);
 
   function navigate(overrides: Record<string, string>) {
     const params = new URLSearchParams({
@@ -107,44 +114,59 @@ export default function AttendanceReportClient({
     router.push(`/admin/reports/individual-attendance?${params.toString()}`);
   }
 
-  function handleDownload() {
-    if (!selectedStudent) return;
-    const header = [
-      `Student: ${selectedStudent.fullName}`,
-      `Admission No: ${selectedStudent.admissionNo}`,
-      `Class: ${selectedStudent.className ?? 'Unassigned'}`,
-      `Month: ${monthName}`,
-      `Present: ${stats.present}  Absent: ${stats.absent}  Late: ${stats.late}  Leave: ${stats.leave}`,
-      ''
-    ].join('\n');
-    const rows: string[][] = [['Date', 'Day', 'Status', 'Remarks']];
+  function buildExportPayload() {
+    if (!selectedStudent) return null;
+    const rows: string[][] = [];
     for (let d = 1; d <= daysInMonth; d++) {
       const dateStr = toLocalDateStr(new Date(year, month - 1, d));
       const r = recordMap.get(dateStr);
       if (r) {
-        const dt = new Date(r.date);
+        const dt = new Date(year, month - 1, d);
         rows.push([
           dt.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
           dt.toLocaleDateString('en-US', { weekday: 'long' }),
-          r.status,
-          r.remarks ?? ''
+          STATUS_CONFIG[r.status].label,
+          r.remarks ?? '-'
         ]);
       }
     }
-    const csv = header + rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `attendance_${selectedStudent.fullName.replace(/\s+/g, '_')}_${monthName.replace(/\s+/g, '_')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (rows.length === 0) {
+      rows.push(['-', '-', 'No attendance marked', '-']);
+    }
+    return {
+      title: 'Individual Attendance Report',
+      subtitle: monthName,
+      meta: [
+        { label: 'Student', value: selectedStudent.fullName },
+        { label: 'Admission No', value: selectedStudent.admissionNo },
+        { label: 'Class', value: selectedStudent.className ?? 'Unassigned' },
+        { label: 'Summary', value: `Present: ${stats.present} | Absent: ${stats.absent} | Late: ${stats.late} | Leave: ${stats.leave}` },
+      ],
+      columns: ['Date', 'Day', 'Status', 'Remarks'],
+      rows,
+      fileNameBase: `attendance_${selectedStudent.fullName.replace(/\s+/g, '_')}_${monthName.replace(/\s+/g, '_')}`,
+      orientation: 'portrait' as const,
+    };
+  }
+
+  function handleDownloadPdf() {
+    const payload = buildExportPayload();
+    if (payload) downloadReportPdf(payload);
+  }
+
+  function handleDownloadImage() {
+    const payload = buildExportPayload();
+    if (payload) downloadReportImage(payload);
   }
 
   function handleShare() {
     if (!waPhone || !selectedStudent) return;
-    const msg = `📅 Attendance Report\n\nStudent: ${selectedStudent.fullName}\nMonth: ${monthName}\n\n✅ Present: ${stats.present}\n❌ Absent: ${stats.absent}\n🕒 Late: ${stats.late}\n📋 Leave: ${stats.leave}`;
-    window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+    const msg = `📅 *Manarah Institute - Attendance Report*\n\n👤 *Student:* ${selectedStudent.fullName}\n🏫 *Class:* ${selectedStudent.className ?? 'Unassigned'}\n📆 *Month:* ${monthName}\n\n✅ Present: ${stats.present}\n❌ Absent: ${stats.absent}\n🕒 Late: ${stats.late}\n📋 Leave: ${stats.leave}`;
+    openWhatsAppDirect({
+      phone: waPhone,
+      message: msg,
+      clientType: getStoredWhatsAppClientType(),
+    });
   }
 
   return (
@@ -321,23 +343,33 @@ export default function AttendanceReportClient({
             </div>
 
             {/* Bottom buttons */}
-            <div className="flex gap-3 print:hidden">
-              <PrintButton label="Print / PDF" orientation="portrait" />
+            <div className="flex flex-wrap gap-2 print:hidden">
+              <PrintButton label="Print" orientation="portrait" />
               <button
-                onClick={handleDownload}
-                className="h-11 flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#1F5A5C] text-white font-semibold hover:bg-[#1b5e62] transition"
+                type="button"
+                onClick={handleDownloadPdf}
+                className="h-11 flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1F5A5C] px-3 text-xs font-semibold text-white hover:bg-[#1b5e62] transition"
               >
-                <Download className="h-4 w-4" />
-                Download CSV
+                <FileText className="h-4 w-4" />
+                PDF
               </button>
               <button
+                type="button"
+                onClick={handleDownloadImage}
+                className="h-11 flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#334155] px-3 text-xs font-semibold text-white hover:bg-[#1e293b] transition"
+              >
+                <ImageIcon className="h-4 w-4" />
+                Image
+              </button>
+              <button
+                type="button"
                 onClick={handleShare}
                 disabled={!waPhone}
-                className={`h-11 flex flex-1 items-center justify-center gap-2 rounded-xl font-semibold transition ${
+                className={`h-11 flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition ${
                   waPhone ? 'bg-[#25d366] text-white hover:scale-105 active:scale-[0.98]' : 'bg-[#f0f2f5] text-[#64748b] cursor-not-allowed opacity-60'
                 }`}
               >
-                <Share2 className="h-4 w-4" />
+                <MessageCircle className="h-4 w-4" />
                 WhatsApp
               </button>
             </div>

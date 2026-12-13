@@ -2,6 +2,7 @@
 
 import { Link as LinkIcon, MessageCircle } from 'lucide-react';
 import Link from 'next/link';
+import { cleanWhatsAppPhone, getStoredWhatsAppClientType, openWhatsAppDirect } from '@/lib/whatsapp-client';
 
 export function StudentReportActions({
   studentId,
@@ -20,14 +21,18 @@ export function StudentReportActions({
   pendingCount: number;
   overdueCount: number;
 }) {
-  const waPhone = whatsApp?.trim() || guardianPhone?.trim() || null;
-  const hasWaPhone = Boolean(waPhone);
+  const waPhone = cleanWhatsAppPhone(whatsApp?.trim() || guardianPhone?.trim());
+  const hasWaPhone = waPhone.length >= 7;
 
   const handleShare = () => {
-    if (!waPhone) return;
-    const message = `📋 Report for ${studentName} (${className})\n⏳ Pending: ${pendingCount} fee(s) | 🔴 Overdue: ${overdueCount}\n👉 View full report: /admin/reports/students/${studentId}`;
-    const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    if (!hasWaPhone) return;
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://schools-two.vercel.app';
+    const message = `📋 Report for ${studentName} (${className})\n⏳ Pending: ${pendingCount} fee(s) | 🔴 Overdue: ${overdueCount}\n👉 View full report: ${origin}/admin/reports/students/${studentId}`;
+    openWhatsAppDirect({
+      phone: waPhone,
+      message,
+      clientType: getStoredWhatsAppClientType(),
+    });
   };
 
   return (
