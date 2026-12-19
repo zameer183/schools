@@ -2288,7 +2288,21 @@ export default function AdminStudentsPageClient({
                   <EField label="Join Date" icon={Calendar}>
                     <input
                       value={form.joinDate}
-                      onChange={e => setForm(p => ({ ...p, joinDate: e.target.value }))}
+                      onChange={e => {
+                        const nextJoin = e.target.value;
+                        setForm(p => ({
+                          ...p,
+                          joinDate: nextJoin,
+                          fromDate:
+                            nextJoin && (!p.fromDate || p.fromDate === p.joinDate || p.fromDate.slice(0, 7) < nextJoin.slice(0, 7))
+                              ? nextJoin
+                              : p.fromDate,
+                          feeDueDate:
+                            nextJoin && (!p.feeDueDate || p.feeDueDate === p.joinDate || p.feeDueDate.slice(0, 7) < nextJoin.slice(0, 7))
+                              ? nextJoin
+                              : p.feeDueDate,
+                        }));
+                      }}
                       type="date"
                       className={eInputCls()}
                     />

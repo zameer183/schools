@@ -185,7 +185,18 @@ async function supabaseRestSingle<T>(table: string, params: Record<string, strin
 }
 
 function monthStart(date: Date) {
-  return new Date(date.getFullYear(), date.getMonth(), 1);
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
+}
+
+function nextMonthStart(date: Date) {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
+}
+
+function normalizeFeeTitleForDedup(title: string | null | undefined) {
+  return String(title ?? 'Monthly Tuition Fee')
+    .replace(/\s*-\s*(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}$/i, '')
+    .trim()
+    .toLowerCase();
 }
 
 function deriveFeeStatus(params: {
@@ -423,8 +434,8 @@ export async function GET(request: Request) {
               updatedAt: true,
               payments: { select: { amountPaid: true } }
             },
-            orderBy: { dueDate: 'desc' },
-            take: 1
+            orderBy: [{ dueDate: 'desc' }, { createdAt: 'desc' }],
+            take: 20
           }
         }
       });
@@ -547,8 +558,8 @@ export async function GET(request: Request) {
             updatedAt: true,
             payments: { select: { amountPaid: true } }
           },
-          orderBy: { dueDate: 'desc' },
-          take: 1
+          orderBy: [{ dueDate: 'desc' }, { createdAt: 'desc' }],
+          take: 20
         }
       },
       orderBy: { user: { fullName: 'asc' } }
@@ -686,7 +697,7 @@ export async function PATCH(request: Request) {
 
     if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 });
 
-    let student: { id: string; classId: string | null; userId: string; admissionNo: string; user: { email: string } } | null = null;
+    let student: { id: string; classId: string | null; userId: string; admissionNo: string; joinDate?: Date | null; user: { email: string } } | null = null;
     try {
       student = await prisma.student.findUnique({
         where: { id },
@@ -695,6 +706,7 @@ export async function PATCH(request: Request) {
           classId: true,
           userId: true,
           admissionNo: true,
+          joinDate: true,
           user: { select: { email: true } }
         }
       });
@@ -852,10 +864,12 @@ export async function PATCH(request: Request) {
     }
 
     if (feeAmount && Number(feeAmount) > 0 && feeDueDate) {
+      const targetDueStart = monthStart(new Date(feeDueDate));
+      const targetDueEnd = nextMonthStart(targetDueStart);
       const feeData = {
         title: feeTitle ?? 'Fee',
         amount: Number(feeAmount),
-        dueDate: monthStart(new Date(feeDueDate)),
+        dueDate: targetDueStart,
         discount: feeDiscount ? Number(feeDiscount) : 0,
         feeCategory: feeCategory ?? null,
         feeType: feeType ?? null,
@@ -866,24 +880,40 @@ export async function PATCH(request: Request) {
         status: 'PENDING' as const
       };
 
-      const periodMatch = await prisma.fee.findFirst({
+      const targetMonthMatch = await prisma.fee.findFirst({
         where: {
           studentId: id,
-          fromDate: feeData.fromDate,
-          toDate: feeData.toDate
+          dueDate: { gte: targetDueStart, lt: targetDueEnd },
+          payments: { none: {} },
+          status: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] }
         },
-        select: { id: true },
-        orderBy: { createdAt: 'desc' }
+        select: { id: true, title: true },
+        orderBy: { createdAt: 'asc' }
       });
 
-      const editableUnpaid = periodMatch ?? await prisma.fee.findFirst({
+      const periodMatch = !targetMonthMatch && (feeData.fromDate || feeData.toDate)
+        ? await prisma.fee.findFirst({
+            where: {
+              studentId: id,
+              fromDate: feeData.fromDate,
+              toDate: feeData.toDate,
+              payments: { none: {} },
+              status: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] }
+            },
+            select: { id: true },
+            orderBy: { createdAt: 'asc' }
+          })
+        : null;
+
+      const editableUnpaid = targetMonthMatch ?? periodMatch ?? await prisma.fee.findFirst({
         where: {
           studentId: id,
+          dueDate: { lte: targetDueStart },
           payments: { none: {} },
           status: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] }
         },
         select: { id: true },
-        orderBy: { createdAt: 'desc' }
+        orderBy: { dueDate: 'asc' }
       });
 
       if (editableUnpaid) {
@@ -901,22 +931,92 @@ export async function PATCH(request: Request) {
       }
     }
 
-    const effectiveStartDate = fromDate
-      ? new Date(fromDate)
-      : joinDate
-        ? new Date(joinDate)
-        : (studentUpdate.joinDate as Date | null | undefined);
+    const effectiveJoin = studentUpdate.joinDate !== undefined
+      ? (studentUpdate.joinDate as Date | null)
+      : student.joinDate;
+    const explicitFrom = fromDate ? new Date(fromDate) : null;
+    const effectiveStartDate =
+      effectiveJoin && explicitFrom && !isNaN(explicitFrom.getTime())
+        ? (explicitFrom > effectiveJoin ? explicitFrom : effectiveJoin)
+        : (effectiveJoin ?? explicitFrom);
 
     if (effectiveStartDate && !isNaN(effectiveStartDate.getTime())) {
-      const cutoffMonth = new Date(effectiveStartDate.getFullYear(), effectiveStartDate.getMonth(), 1);
-      await prisma.fee.deleteMany({
+      const cutoffMonth = monthStart(effectiveStartDate);
+      try {
+        // If joinDate moved forward and student has no fee in/after cutoffMonth yet,
+        // shift the latest unpaid pre-join fee into cutoffMonth instead of leaving 0 fees.
+        const hasCurrentOrFutureFee = await prisma.fee.findFirst({
+          where: { studentId: id, dueDate: { gte: cutoffMonth } },
+          select: { id: true }
+        });
+        if (!hasCurrentOrFutureFee) {
+          const latestPreJoinUnpaid = await prisma.fee.findFirst({
+            where: {
+              studentId: id,
+              payments: { none: {} },
+              status: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] },
+              dueDate: { lt: cutoffMonth }
+            },
+            select: { id: true, title: true },
+            orderBy: { dueDate: 'desc' }
+          });
+          if (latestPreJoinUnpaid) {
+            const monthLabel = cutoffMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+            const nextTitle = /\s-\s(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}$/i.test(latestPreJoinUnpaid.title)
+              ? latestPreJoinUnpaid.title.replace(/\s-\s(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}$/i, ` - ${monthLabel}`)
+              : latestPreJoinUnpaid.title;
+            await prisma.fee.update({
+              where: { id: latestPreJoinUnpaid.id },
+              data: {
+                dueDate: cutoffMonth,
+                fromDate: effectiveStartDate,
+                title: nextTitle,
+                status: 'PENDING'
+              }
+            });
+          }
+        }
+
+        await prisma.fee.deleteMany({
+          where: {
+            studentId: id,
+            payments: { none: {} },
+            status: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] },
+            dueDate: { lt: cutoffMonth }
+          }
+        });
+      } catch (err) {
+        console.error('[students/patch] fee cleanup failed', err);
+      }
+    }
+
+    // Deduplicate any accidental same-month + same-title unpaid duplicates for this student
+    try {
+      const unpaidFees = await prisma.fee.findMany({
         where: {
           studentId: id,
           payments: { none: {} },
-          status: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] },
-          dueDate: { lt: cutoffMonth }
+          status: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] }
+        },
+        select: { id: true, title: true, dueDate: true, fromDate: true, updatedAt: true },
+        orderBy: [{ fromDate: 'desc' }, { updatedAt: 'desc' }, { createdAt: 'asc' }]
+      });
+      const seenKeys = new Set<string>();
+      const duplicateIds: string[] = [];
+      for (const fee of unpaidFees) {
+        const d = new Date(fee.dueDate);
+        const key = `${d.getUTCFullYear()}-${d.getUTCMonth()}::${normalizeFeeTitleForDedup(fee.title)}`;
+        if (seenKeys.has(key)) {
+          duplicateIds.push(fee.id);
+        } else {
+          seenKeys.add(key);
         }
-      }).catch((err) => console.error('[students/patch] fee cleanup failed', err));
+      }
+      if (duplicateIds.length > 0) {
+        await prisma.fee.deleteMany({ where: { id: { in: duplicateIds } } });
+      }
+    } catch (err) {
+      console.error('[students/patch] fee deduplication failed', err);
     }
 
     const ops: Promise<unknown>[] = [];
