@@ -439,13 +439,22 @@ export async function GET(request: Request) {
       return NextResponse.json(student ? { ...student, extraClassIds, fees: student.fees.map(serializeFeeForStudentsApi) } : null);
     }
 
+    let extraClassStudentIdsForFilter: string[] = [];
     if (classId) {
       const classExists = await prisma.class.findUnique({ where: { id: classId }, select: { id: true } });
       if (!classExists) return NextResponse.json([]);
+      try {
+        const rows = await prisma.$queryRaw<Array<{ studentId: string }>>`
+          SELECT "studentId" FROM "StudentClass" WHERE "classId" = ${classId}
+        `;
+        extraClassStudentIdsForFilter = rows.map((r) => r.studentId);
+      } catch {}
     }
 
     const where = classId
-      ? { classId }
+      ? (extraClassStudentIdsForFilter.length > 0
+          ? { OR: [{ classId }, { id: { in: extraClassStudentIdsForFilter } }] }
+          : { classId })
       : isTeacher && !hasGlobalStudentsScope
         ? { classId: { in: teacherScope!.classIds } }
         : undefined;
@@ -669,7 +678,8 @@ export async function PATCH(request: Request) {
       toDate,
       feeDiscount,
       partialFeeSupported,
-      collectOnMonthStart
+      collectOnMonthStart,
+      extraClassFees
     } = body;
 
     isShareCredentialsRequest = shareCredentials === true;
@@ -940,6 +950,47 @@ export async function PATCH(request: Request) {
         nextPrimaryClassId,
         extraClassIds.map((value) => String(value))
       );
+    }
+
+    if (Array.isArray(extraClassFees)) {
+      const dueBase = feeDueDate ? monthStart(new Date(feeDueDate)) : monthStart(new Date());
+      for (const item of extraClassFees) {
+        const amt = Number(item?.amount ?? 0);
+        const titleStr = String(item?.title ?? '').trim();
+        if (!Number.isFinite(amt) || amt <= 0 || !titleStr) continue;
+
+        const existingExtraFee = await prisma.fee.findFirst({
+          where: {
+            studentId: id,
+            title: titleStr,
+            payments: { none: {} },
+            status: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] }
+          },
+          select: { id: true }
+        });
+
+        if (existingExtraFee) {
+          await prisma.fee.update({
+            where: { id: existingExtraFee.id },
+            data: { amount: amt, dueDate: dueBase }
+          });
+        } else {
+          await prisma.fee.create({
+            data: {
+              studentId: id,
+              title: titleStr,
+              amount: amt,
+              discount: 0,
+              dueDate: dueBase,
+              feeCategory: 'TUITION',
+              feeType: 'MONTHLY',
+              partialFeeSupported: true,
+              collectOnMonthStart: true,
+              status: 'PENDING'
+            }
+          });
+        }
+      }
     }
 
     const updated = await prisma.student.findUnique({

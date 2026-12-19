@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { PrintButton } from '@/components/reports/print-button';
+import { ReportExportButtons } from '@/components/reports/report-export-buttons';
 
 export const dynamic = 'force-dynamic';
 
@@ -111,9 +112,44 @@ export default async function IndividualFinanceReportPage({ searchParams }: Page
 
       {selectedStudent ? (
         <div className="rounded-2xl bg-white p-4 shadow-[0_4px_12px_rgba(0,0,0,0.08)] sm:p-6">
-          <div className="mb-3 flex justify-end gap-2 print:hidden">
-            <a href={`/api/reports/export?type=finance-individual&studentId=${selectedStudent.id}&year=${year}`} download className="inline-flex h-10 items-center rounded-xl bg-[#f0f2f5] px-3 text-xs font-semibold text-[#2c3e50] hover:bg-[#e8ecf0]">Download CSV</a>
+          <div className="mb-3 flex flex-wrap justify-end gap-2 print:hidden">
             <PrintButton />
+            <ReportExportButtons
+              payload={{
+                title: `Individual Finance Report - ${selectedStudent.user.fullName}`,
+                subtitle: `Year: ${year}`,
+                meta: [
+                  { label: 'Student', value: selectedStudent.user.fullName },
+                  {
+                    label: 'Class',
+                    value: selectedStudent.class
+                      ? `${selectedStudent.class.name} ${selectedStudent.class.section}`
+                      : 'Unassigned',
+                  },
+                  { label: 'Total Paid', value: `Rs. ${totalPaid.toLocaleString('en-PK')}` },
+                  { label: 'Total Unpaid', value: `Rs. ${totalUnpaid.toLocaleString('en-PK')}` },
+                ],
+                columns: ['Month', 'Fee', 'Discount', 'Paid', 'Unpaid'],
+                rows: [
+                  ...rows.map((row) => [
+                    row.month,
+                    `Rs. ${row.fee.toLocaleString('en-PK')}`,
+                    `Rs. ${row.discount.toLocaleString('en-PK')}`,
+                    `Rs. ${row.paid.toLocaleString('en-PK')}`,
+                    `Rs. ${row.unpaid.toLocaleString('en-PK')}`,
+                  ]),
+                  [
+                    'Total',
+                    `Rs. ${totalFee.toLocaleString('en-PK')}`,
+                    `Rs. ${totalDiscount.toLocaleString('en-PK')}`,
+                    `Rs. ${totalPaid.toLocaleString('en-PK')}`,
+                    `Rs. ${totalUnpaid.toLocaleString('en-PK')}`,
+                  ],
+                ],
+                fileNameBase: `individual-finance-${selectedStudent.user.fullName}-${year}`.toLowerCase().replace(/\s+/g, '-'),
+                orientation: 'portrait',
+              }}
+            />
           </div>
           <div className="hidden print:block border-b border-[#e5e7eb] pb-2 mb-3">
             <h2 className="text-lg font-bold">Individual Finance Report</h2>

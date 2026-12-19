@@ -316,7 +316,8 @@ export async function GET() {
       .map((teacher) => ({
         ...teacher,
         user: userMap.get(teacher.userId)!,
-      }));
+      }))
+      .sort((a, b) => a.user.fullName.localeCompare(b.user.fullName, undefined, { sensitivity: 'base' }));
 
     return jsonNoStore(safeTeachers);
   } catch (error) {

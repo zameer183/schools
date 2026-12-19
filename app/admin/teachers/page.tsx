@@ -65,7 +65,7 @@ async function TeachersContent(props: { searchParams: Promise<{ [key: string]: s
           orderBy: { createdAt: 'asc' }
         }
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { user: { fullName: 'asc' } },
       skip, take: pageSize
     }),
     prisma.class.findMany({

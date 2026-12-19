@@ -276,7 +276,15 @@ function normalizeStudentsData(value: unknown): StudentItem[] {
     const attendancePercentage = typeof s.attendancePercentage === 'number'
       ? s.attendancePercentage
       : att.length ? Math.round((present / att.length) * 100) : 0;
-    const canonicalFeeStatus = normalizedFees[0]?.status ?? toCanonicalFeeStatus(s.feeStatus);
+    const hasOverdue = normalizedFees.some((f) => f.status === 'OVERDUE');
+    const hasPending = normalizedFees.some((f) => f.status === 'UNPAID' || f.status === 'PARTIAL');
+    const canonicalFeeStatus: StudentItem['feeStatus'] = hasOverdue
+      ? 'OVERDUE'
+      : hasPending
+        ? 'UNPAID'
+        : normalizedFees.length > 0
+          ? 'PAID'
+          : toCanonicalFeeStatus(s.feeStatus);
     return {
       ...s,
       whatsApp: normalizeWhatsAppNumber(s.whatsApp) ?? normalizeWhatsAppNumber(s.guardianPhone) ?? null,
@@ -287,7 +295,7 @@ function normalizeStudentsData(value: unknown): StudentItem[] {
       feeStatus: canonicalFeeStatus,
       lastActivityAt: s.lastActivityAt ?? att[0]?.date ?? normalizedFees[0]?.updatedAt ?? null
     };
-  });
+  }).sort((a, b) => (a.user?.fullName || '').localeCompare(b.user?.fullName || ''));
 }
 
 function isUnauthorizedResponse(res: Response) {
@@ -1095,6 +1103,7 @@ export default function AdminStudentsPageClient({
   const [editOpen, setEditOpen] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [form, setForm] = useState<EditFormState>(emptyEditForm);
+  const [extraClassFees, setExtraClassFees] = useState<Record<string, { title: string; amount: string }>>({});
   // Mobile collapse states
   const [isDesktop, setIsDesktop] = useState(false);
   const [statsSectionOpen, setStatsSectionOpen] = useState(false);
@@ -1159,7 +1168,13 @@ export default function AdminStudentsPageClient({
       const sd = sr.ok ? await sr.json() : [];
       const cd = cr.ok ? await cr.json() : [];
       setStudents(normalizeStudentsData(sd));
-      setClasses(Array.isArray(cd) ? cd : []);
+      setClasses(
+        Array.isArray(cd)
+          ? [...cd].sort((a, b) =>
+              `${a.name || ''} ${a.section || ''}`.localeCompare(`${b.name || ''} ${b.section || ''}`)
+            )
+          : []
+      );
     } finally { setLoading(false); }
   };
 
@@ -1212,6 +1227,7 @@ export default function AdminStudentsPageClient({
         partialFeeSupported: Boolean(latestFee?.partialFeeSupported),
         collectOnMonthStart: Boolean(latestFee?.collectOnMonthStart),
       });
+      setExtraClassFees({});
       setEditOpen(true);
     } catch {
       setMessage('Network error while loading student data.');
@@ -1276,11 +1292,25 @@ export default function AdminStudentsPageClient({
         payload.collectOnMonthStart = form.collectOnMonthStart;
       }
 
+      const extraFeesPayload = form.extraClassIds
+        .filter(Boolean)
+        .map((cId) => {
+          const cls = classes.find((c) => c.id === cId);
+          const entry = extraClassFees[cId];
+          const amt = Number(entry?.amount || 0);
+          const title = entry?.title?.trim() || (cls ? `Monthly Tuition Fee - ${cls.name} ${cls.section}`.trim() : 'Additional Program Fee');
+          return { classId: cId, title, amount: amt };
+        })
+        .filter((item) => Number.isFinite(item.amount) && item.amount > 0);
+
       const res = await fetch('/api/students', {
         method: 'PATCH',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          ...(extraFeesPayload.length > 0 ? { extraClassFees: extraFeesPayload } : {})
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (isUnauthorizedResponse(res)) {
@@ -1632,7 +1662,12 @@ export default function AdminStudentsPageClient({
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-[#0f172a] truncate">{student.user.fullName}</p>
-                        <p className="text-xs text-[#6b7280] truncate">{student.class?.name || 'No class'}</p>
+                        <p className="text-xs text-[#6b7280] truncate">
+                          {student.class?.name || 'No class'}
+                          {student.extraClassIds && student.extraClassIds.length > 0
+                            ? ` +${student.extraClassIds.length} more`
+                            : ''}
+                        </p>
                       </div>
                       <div className="hidden md:block" onClick={(e) => e.stopPropagation()}>
                         <StudentActionMenu
@@ -1761,6 +1796,9 @@ export default function AdminStudentsPageClient({
                   <p className="font-mono text-[11px] text-[#9ca3af]">{student.admissionNo}</p>
                   <p className="mt-0.5 truncate text-sm font-medium text-[#374151]">
                     {student.class ? `${student.class.name} – ${student.class.section}` : 'Not assigned'}
+                    {student.extraClassIds && student.extraClassIds.length > 0
+                      ? ` (+${student.extraClassIds.length} program${student.extraClassIds.length > 1 ? 's' : ''})`
+                      : ''}
                   </p>
                   <div className="mt-2">
                     <div className="mb-1 flex items-center justify-between">
@@ -1810,7 +1848,10 @@ export default function AdminStudentsPageClient({
             const feeStatus = student.feeStatus ?? 'UNPAID';
             const isSelected = selected.has(student.id);
             const latestFee = student.fees?.[0];
-            const feeAmount = latestFee ? Math.max(Number(latestFee.amount) - Number(latestFee.discount), 0) : 0;
+            const totalRemainingAll = (student.fees ?? []).reduce((sum, f) => sum + Number(f.remaining ?? 0), 0);
+            const feeAmount = totalRemainingAll > 0
+              ? totalRemainingAll
+              : (latestFee ? Math.max(Number(latestFee.amount) - Number(latestFee.discount), 0) : 0);
             const dueDateStr = latestFee && latestFee.dueDate
               ? new Date(latestFee.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
               : '—';
@@ -2382,6 +2423,57 @@ export default function AdminStudentsPageClient({
                     />
                   </div>
                 </div>
+                {form.extraClassIds.filter(Boolean).length > 0 && (
+                  <div className="mt-4 space-y-2.5 rounded-xl border border-[#ccfbf1] bg-[#f0fdfa] p-3.5">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#0f766e]">
+                      Additional Program Fees ({form.extraClassIds.filter(Boolean).length})
+                    </p>
+                    <p className="text-[11px] text-[#475569]">
+                      Set a separate monthly fee for each extra program to display separately in Finance.
+                    </p>
+                    {form.extraClassIds.filter(Boolean).map((extraId) => {
+                      const cls = classes.find((c) => c.id === extraId);
+                      const clsLabel = cls ? `${cls.name} ${cls.section}`.trim() : 'Additional Class';
+                      const defaultTitle = `Monthly Tuition Fee - ${clsLabel}`;
+                      const cur = extraClassFees[extraId] ?? { title: defaultTitle, amount: '' };
+                      return (
+                        <div key={extraId} className="grid gap-2.5 rounded-lg bg-white p-3 border border-[#d1fae5] sm:grid-cols-3">
+                          <div className="sm:col-span-2">
+                            <label className={eLabelCls}>{clsLabel} Fee Title</label>
+                            <input
+                              value={cur.title}
+                              onChange={(e) =>
+                                setExtraClassFees((prev) => ({
+                                  ...prev,
+                                  [extraId]: { ...cur, title: e.target.value }
+                                }))
+                              }
+                              placeholder={defaultTitle}
+                              className={eInputCls()}
+                            />
+                          </div>
+                          <div>
+                            <label className={eLabelCls}>Amount (PKR)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={cur.amount}
+                              onChange={(e) =>
+                                setExtraClassFees((prev) => ({
+                                  ...prev,
+                                  [extraId]: { ...cur, amount: e.target.value }
+                                }))
+                              }
+                              placeholder="0"
+                              className={eInputCls()}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
                 {/* Payment toggles */}
                 <div className="mt-4 space-y-3 rounded-xl bg-[#f8fafc] p-4">
                   <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Payment Options</p>

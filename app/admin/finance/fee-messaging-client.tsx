@@ -152,7 +152,8 @@ export default function FeeMessagingClient({ rows, classes }: Props) {
         if (feeClassFilter && row.classId !== feeClassFilter) return false;
         if (!feeFilterMatch(row.feeStatus, feeStatusFilter)) return false;
         return true;
-      });
+      })
+      .sort((a, b) => a.studentName.localeCompare(b.studentName, undefined, { sensitivity: 'base' }));
   }, [rows, feeSearch, feeClassFilter, feeStatusFilter]);
 
   useEffect(() => {

@@ -21,6 +21,11 @@ import {
 import { formatCurrency } from '@/lib/utils';
 import { FinanceToast } from './finance-toast';
 
+function localTodayYMD() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 export type SerializedFeeItem = {
   id: string;
   title: string;
@@ -35,6 +40,7 @@ export type SerializedFeeItem = {
   discount: number;
   paidAmount: number;
   remaining: number;
+  totalRemaining?: number;
   totalStudentDue?: number;
   studentDueMonthCount?: number;
   unpaidMonths?: Array<{
@@ -151,8 +157,10 @@ export function FeeBulkList({
 
   // Quick Payment Modal State
   const [payTarget, setPayTarget] = useState<SerializedFeeItem | null>(null);
+  const [payFeeId, setPayFeeId] = useState<string>('');
   const [payAmount, setPayAmount] = useState<string>('');
   const [payMethod, setPayMethod] = useState<string>('CASH');
+  const [payDate, setPayDate] = useState<string>(() => localTodayYMD());
   const [payRef, setPayRef] = useState<string>('');
   const [paySubmitting, setPaySubmitting] = useState(false);
 
@@ -165,13 +173,20 @@ export function FeeBulkList({
     });
   };
 
-  const openPayModal = (fee: SerializedFeeItem) => {
+  const openPayModal = (fee: SerializedFeeItem, specificVoucher?: { id: string; remaining: number }) => {
     setPayTarget(fee);
-    const defaultAmount = fee.totalStudentDue && fee.totalStudentDue > 0
-      ? fee.totalStudentDue
-      : (fee.remaining > 0 ? fee.remaining : fee.amount);
-    setPayAmount(String(defaultAmount));
+    if (specificVoucher) {
+      setPayFeeId(specificVoucher.id);
+      setPayAmount(String(specificVoucher.remaining));
+    } else {
+      setPayFeeId('');
+      const defaultAmount = fee.totalStudentDue && fee.totalStudentDue > 0
+        ? fee.totalStudentDue
+        : (fee.remaining > 0 ? fee.remaining : fee.amount);
+      setPayAmount(String(defaultAmount));
+    }
     setPayMethod('CASH');
+    setPayDate(localTodayYMD());
     setPayRef('');
   };
 
@@ -186,11 +201,12 @@ export function FeeBulkList({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studentId: payTarget.studentId,
-          feeId: payTarget.id,
+          feeId: payFeeId || payTarget.id,
           amountPaid: amountNum,
           method: payMethod,
+          paidAt: payDate || localTodayYMD(),
           transactionRef: payRef || null,
-          allocateToOldest: true
+          allocateToOldest: !payFeeId
         })
       });
       const data = await res.json();
@@ -367,7 +383,7 @@ export function FeeBulkList({
     const res = await fetch('/api/fees/bulk', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: Array.from(selected), status })
+      body: JSON.stringify({ ids: Array.from(selected), status, paidAt: localTodayYMD() })
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
@@ -406,7 +422,7 @@ export function FeeBulkList({
     const res = await fetch('/api/fees/bulk', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids, status })
+      body: JSON.stringify({ ids, status, paidAt: localTodayYMD() })
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
@@ -725,10 +741,19 @@ export function FeeBulkList({
                                         </span>
                                         <span className="text-[10px] text-[#64748b]">Due: {m.dueDate.slice(0, 10)}</span>
                                       </div>
-                                      <div className="flex items-center gap-4 text-right">
+                                      <div className="flex items-center gap-3 text-right">
                                         <span className="text-[#64748b]">Fee: {formatCurrency(m.amount)}</span>
                                         <span className="text-emerald-700 font-medium">Paid: {formatCurrency(m.paidAmount)}</span>
                                         <span className="text-rose-600 font-bold">Due: {formatCurrency(m.remaining)}</span>
+                                        {m.remaining > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => openPayModal(fee, { id: m.id, remaining: m.remaining })}
+                                            className="rounded-lg bg-[#1F5A5C] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#003638] transition"
+                                          >
+                                            Pay
+                                          </button>
+                                        )}
                                       </div>
                                     </div>
                                   ))}
@@ -961,15 +986,31 @@ export function FeeBulkList({
                     </div>
                     <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
                       {payTarget.unpaidMonths.map((m) => (
-                        <div key={m.id} className="flex items-center justify-between text-xs rounded-lg bg-white/80 border border-[#bce4e4]/60 px-3 py-1.5">
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setPayFeeId(m.id);
+                            setPayAmount(String(m.remaining));
+                          }}
+                          className={`w-full flex items-center justify-between text-xs rounded-lg px-3 py-1.5 text-left transition ${
+                            payFeeId === m.id
+                              ? 'bg-[#1F5A5C] text-white border border-[#1F5A5C]'
+                              : 'bg-white/80 border border-[#bce4e4]/60 hover:bg-white'
+                          }`}
+                        >
                           <div className="min-w-0 truncate">
-                            <span className="font-medium text-[#1e293b]">{m.title}</span>
-                            <span className="text-[10px] text-[#64748b] ml-1.5">Due: {m.dueDate.slice(0, 10)}</span>
+                            <span className={`font-medium ${payFeeId === m.id ? 'text-white' : 'text-[#1e293b]'}`}>{m.title}</span>
+                            <span className={`text-[10px] ml-1.5 ${payFeeId === m.id ? 'text-white/80' : 'text-[#64748b]'}`}>Due: {m.dueDate.slice(0, 10)}</span>
                           </div>
-                          <span className="font-bold text-rose-600 shrink-0 text-xs bg-rose-50 px-2 py-0.5 rounded border border-rose-200/60">
+                          <span className={`font-bold shrink-0 text-xs px-2 py-0.5 rounded ${
+                            payFeeId === m.id
+                              ? 'bg-white/20 text-white'
+                              : 'text-rose-600 bg-rose-50 border border-rose-200/60'
+                          }`}>
                             Due: {formatCurrency(m.remaining)}
                           </span>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -1006,6 +1047,7 @@ export function FeeBulkList({
                   <button
                     type="button"
                     onClick={() => {
+                      setPayFeeId('');
                       const total = payTarget.totalStudentDue ?? payTarget.totalRemaining ?? payTarget.remaining;
                       setPayAmount(String(total));
                     }}
@@ -1018,7 +1060,10 @@ export function FeeBulkList({
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => setPayAmount(String(m.remaining))}
+                        onClick={() => {
+                          setPayFeeId(m.id);
+                          setPayAmount(String(m.remaining));
+                        }}
                         className="rounded-lg bg-[#f1f5f9] border border-[#cbd5e1] px-2.5 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#e2e8f0] active:scale-95 transition"
                       >
                         {m.title.replace('Monthly Tuition Fee - ', '').replace('Monthly Tuition Fee', 'Single Month')}: {formatCurrency(m.remaining)}
@@ -1035,21 +1080,35 @@ export function FeeBulkList({
                 </div>
               </div>
 
-              {/* Payment Method */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-[#334155]">
-                  Payment Method
-                </label>
-                <select
-                  value={payMethod}
-                  onChange={(e) => setPayMethod(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-[#cbd5e1] bg-white px-3.5 text-xs sm:text-sm font-semibold text-[#0f172a] shadow-xs outline-none focus:border-[#1F5A5C] focus:ring-2 focus:ring-[#1F5A5C]/20"
-                >
-                  <option value="CASH">Cash in Hand</option>
-                  <option value="BANK_TRANSFER">Bank Transfer</option>
-                  <option value="ONLINE">EasyPaisa / JazzCash / Mobile Wallet</option>
-                  <option value="CARD">Debit / Credit Card</option>
-                </select>
+              {/* Payment Date & Method */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-[#334155]">
+                    Payment Date
+                  </label>
+                  <input
+                    type="date"
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    required
+                    className="h-11 w-full rounded-xl border border-[#cbd5e1] bg-white px-3.5 text-xs sm:text-sm font-semibold text-[#0f172a] shadow-xs outline-none focus:border-[#1F5A5C] focus:ring-2 focus:ring-[#1F5A5C]/20"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-[#334155]">
+                    Payment Method
+                  </label>
+                  <select
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-[#cbd5e1] bg-white px-3.5 text-xs sm:text-sm font-semibold text-[#0f172a] shadow-xs outline-none focus:border-[#1F5A5C] focus:ring-2 focus:ring-[#1F5A5C]/20"
+                  >
+                    <option value="CASH">Cash in Hand</option>
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="ONLINE">EasyPaisa / JazzCash / Mobile Wallet</option>
+                    <option value="CARD">Debit / Credit Card</option>
+                  </select>
+                </div>
               </div>
 
               {/* Receipt / Reference */}

@@ -1,7 +1,8 @@
 'use client';
 
-import { Download, MessageCircle, Printer } from 'lucide-react';
+import { FileDown, ImageDown, MessageCircle, Printer } from 'lucide-react';
 import { cleanWhatsAppPhone, getStoredWhatsAppClientType, openWhatsAppDirect } from '@/lib/whatsapp-client';
+import { downloadReportImage, downloadReportPdf, type ReportExportOptions } from '@/lib/report-export';
 
 export function StudentReportDetailActions({
   studentId,
@@ -71,25 +72,56 @@ export function StudentReportDetailActions({
     });
   };
 
+  const exportPayload: ReportExportOptions = {
+    title: `Student Report - ${studentName}`,
+    subtitle: `${className} | Admission: ${admissionNo}`,
+    meta: [
+      { label: 'Student', value: studentName },
+      { label: 'Class', value: className },
+      { label: 'Admission No', value: admissionNo },
+      { label: 'Collected', value: `Rs. ${totalCollected.toLocaleString('en-PK')}` },
+    ],
+    columns: ['Section', 'Metric', 'Details'],
+    rows: [
+      ['Fees', 'Paid / Pending / Overdue', `${paidCount} Paid | ${pendingCount} Pending | ${overdueCount} Overdue`],
+      ['Fees', 'Total Collected', `Rs. ${totalCollected.toLocaleString('en-PK')}`],
+      ['Attendance (30d)', 'Present / Absent / Late', `${presentCount} Present | ${absentCount} Absent | ${lateCount} Late`],
+      ['Hifz / Progress', 'Latest Lesson', latestLesson],
+      ['Hifz / Progress', 'Mistakes', `Tajweedi: ${latestTajweeditotal} | Hifz: ${latestHifzTotal}`],
+      ['Exams', 'Recorded Results', `${examCount} recorded`],
+    ],
+    fileNameBase: `student-report-${studentName}-${admissionNo || studentId}`.toLowerCase().replace(/\s+/g, '-'),
+    orientation: 'portrait',
+  };
+
   return (
-    <div className="flex gap-2">
+    <div className="flex flex-wrap gap-2">
       <button
         onClick={handlePrint}
         className="h-11 flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-[#1F5A5C] to-[#2D7578] px-3 text-xs font-semibold text-white hover:scale-105 active:scale-[0.98] transition-all print:hidden"
-        title="Print or save as PDF"
+        title="Print report"
       >
         <Printer className="h-4 w-4" />
         <span className="hidden sm:inline">Print</span>
       </button>
-      <a
-        href={`/api/reports/export?type=fees&studentId=${studentId}&period=all`}
-        download
-        className="h-11 flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-[#f0f2f5] px-3 text-xs font-semibold text-[#2c3e50] hover:bg-[#e8ecf0] active:scale-[0.98] transition-all print:hidden"
-        title="Download fees CSV"
+      <button
+        type="button"
+        onClick={() => downloadReportPdf(exportPayload)}
+        className="h-11 flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-[#f0f2f5] px-3 text-xs font-semibold text-[#1F5A5C] hover:bg-[#e8ecf0] active:scale-[0.98] transition-all print:hidden"
+        title="Download PDF"
       >
-        <Download className="h-4 w-4" />
-        <span className="hidden sm:inline">CSV</span>
-      </a>
+        <FileDown className="h-4 w-4" />
+        <span className="hidden sm:inline">PDF</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => downloadReportImage(exportPayload)}
+        className="h-11 flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-[#f0f2f5] px-3 text-xs font-semibold text-[#1F5A5C] hover:bg-[#e8ecf0] active:scale-[0.98] transition-all print:hidden"
+        title="Download Image (PNG)"
+      >
+        <ImageDown className="h-4 w-4" />
+        <span className="hidden sm:inline">Image</span>
+      </button>
       <button
         onClick={handleShare}
         disabled={!hasWaPhone}

@@ -7,13 +7,18 @@ export async function PATCH(request: Request) {
   const auth = await ensureApiRole([UserRole.ADMIN]);
   if (!auth.authorized) return auth.response;
 
-  const { ids, status } = await request.json();
+  const { ids, status, paidAt } = await request.json();
 
   if (!Array.isArray(ids) || ids.length === 0)
     return NextResponse.json({ error: 'No fee IDs provided' }, { status: 400 });
 
   if (!Object.values(PaymentStatus).includes(status))
     return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
+
+  const resolvedPaidAt =
+    typeof paidAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(paidAt.trim())
+      ? new Date(`${paidAt.trim()}T12:00:00.000Z`)
+      : new Date();
 
   if (status === PaymentStatus.PAID) {
     const updated = await prisma.$transaction(async (tx) => {
@@ -37,6 +42,7 @@ export async function PATCH(request: Request) {
             feeId: fee.id,
             amountPaid: remaining,
             method: TransactionType.CASH,
+            paidAt: resolvedPaidAt,
             transactionRef: 'AUTO_MARK_PAID'
           });
         }

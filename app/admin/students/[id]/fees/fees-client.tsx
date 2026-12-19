@@ -5,10 +5,13 @@ import { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { PrintButton } from '@/components/reports/print-button';
 import { formatCurrency } from '@/lib/utils';
+import { downloadReportImage, downloadReportPdf } from '@/lib/report-export';
+import { cleanWhatsAppPhone, getStoredWhatsAppClientType, openWhatsAppDirect } from '@/lib/whatsapp-client';
 import {
   ChevronLeft,
-  Download,
-  Share2,
+  FileText,
+  Image as ImageIcon,
+  MessageCircle,
   Check,
   Loader2,
   Plus,
@@ -76,6 +79,11 @@ function fmtDate(v?: string | null): string {
   try {
     return new Date(v).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
   } catch { return '—'; }
+}
+
+function localTodayYMD(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
 const STATUS_STYLE: Record<string, { badge: string; bar: string; label: string }> = {
@@ -166,7 +174,7 @@ export default function StudentFeesClient({
 
   const unpaidMonthsCount = unpaidFees.length;
   const classInfo = student.class ? `${student.class.name} ${student.class.section || ''}` : 'N/A';
-  const waPhone = (student.whatsApp || student.guardianPhone || '').replace(/[^0-9+]/g, '');
+  const waPhone = cleanWhatsAppPhone(student.whatsApp || student.guardianPhone);
 
   // Sorted fees list
   const sortedFees = useMemo(() => {
@@ -184,6 +192,7 @@ export default function StudentFeesClient({
   const [showStudentPay, setShowStudentPay] = useState(false);
   const [studentPayAmount, setStudentPayAmount] = useState('');
   const [studentPayMethod, setStudentPayMethod] = useState('CASH');
+  const [studentPayDate, setStudentPayDate] = useState(() => localTodayYMD());
   const [studentPayRef, setStudentPayRef] = useState('');
   const [studentPaySaving, setStudentPaySaving] = useState(false);
   const [studentPayErr, setStudentPayErr] = useState('');
@@ -262,7 +271,7 @@ export default function StudentFeesClient({
 
   // Single voucher payment modal
   const [payTarget, setPayTarget] = useState<FeeRecord | null>(null);
-  const [payForm, setPayForm] = useState({ amount: '', method: 'CASH', ref: '' });
+  const [payForm, setPayForm] = useState({ amount: '', method: 'CASH', ref: '', paidAt: localTodayYMD() });
   const [paySaving, setPaySaving] = useState(false);
   const [payErr, setPayErr] = useState('');
 
@@ -349,6 +358,7 @@ export default function StudentFeesClient({
           studentId: student.id,
           amountPaid: amt,
           method: studentPayMethod,
+          paidAt: studentPayDate || localTodayYMD(),
           transactionRef: studentPayRef || null,
           allocateToOldest: true
         })
@@ -516,6 +526,7 @@ export default function StudentFeesClient({
           feeId: payTarget.id,
           amountPaid: Number(payForm.amount),
           method: payForm.method,
+          paidAt: payForm.paidAt || localTodayYMD(),
           transactionRef: payForm.ref || null,
           allocateToOldest: false
         })
@@ -526,7 +537,7 @@ export default function StudentFeesClient({
         return;
       }
       setPayTarget(null);
-      setPayForm({ amount: '', method: 'CASH', ref: '' });
+      setPayForm({ amount: '', method: 'CASH', ref: '', paidAt: localTodayYMD() });
       router.refresh();
 
       // Refresh fees
@@ -561,33 +572,32 @@ export default function StudentFeesClient({
     }
   }
 
-  const handleDownload = () => {
-    const header = [
-      `Student: ${student.user.fullName}`,
-      `Admission No: ${student.admissionNo}`,
-      `Class: ${classInfo}`,
-      `Total Assigned: ${formatCurrency(totalAssigned)}`,
-      `Total Paid: ${formatCurrency(totalPaid)}`,
-      `Total Remaining / Due: ${formatCurrency(totalRemaining)}`,
-      `Unpaid Months Count: ${unpaidMonthsCount}`,
-      ''
-    ].join('\n');
-    const rows = [
-      ['Title', 'Due Date', 'Status', 'Net Amount (PKR)', 'Paid (PKR)', 'Remaining (PKR)'],
-      ...sortedFees.map((f) => {
-        const net = f.amount - f.discount;
-        const paid = f.payments.reduce((s, p) => s + p.amountPaid, 0);
-        return [f.title, fmtDate(f.dueDate), f.status, net.toFixed(0), paid.toFixed(0), Math.max(net - paid, 0).toFixed(0)];
-      })
-    ];
-    const csv = header + rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `fees_${student.user.fullName.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const buildExportPayload = () => ({
+    title: 'Student Fee Statement',
+    subtitle: student.admissionNo,
+    meta: [
+      { label: 'Student', value: student.user.fullName },
+      { label: 'Class', value: classInfo },
+      { label: 'Total Assigned', value: formatCurrency(totalAssigned) },
+      { label: 'Total Paid', value: formatCurrency(totalPaid) },
+      { label: 'Outstanding Balance', value: formatCurrency(totalRemaining) },
+    ],
+    columns: ['Title', 'Due Date', 'Status', 'Net (PKR)', 'Paid (PKR)', 'Remaining (PKR)'],
+    rows: sortedFees.map((f) => {
+      const net = f.amount - f.discount;
+      const paid = f.payments.reduce((s, p) => s + p.amountPaid, 0);
+      return [f.title, fmtDate(f.dueDate), f.status, net.toFixed(0), paid.toFixed(0), Math.max(net - paid, 0).toFixed(0)];
+    }),
+    fileNameBase: `fees_${student.user.fullName.replace(/\s+/g, '_')}_${localTodayYMD()}`,
+    orientation: 'portrait' as const,
+  });
+
+  const handleDownloadPdf = () => {
+    downloadReportPdf(buildExportPayload());
+  };
+
+  const handleDownloadImage = () => {
+    downloadReportImage(buildExportPayload());
   };
 
   const handleShareSummary = () => {
@@ -600,14 +610,18 @@ export default function StudentFeesClient({
       `📌 Total Assigned: ${formatCurrency(totalAssigned)}`,
       `📌 Total Paid: ${formatCurrency(totalPaid)}`,
       `📌 Outstanding Balance: ${formatCurrency(totalRemaining)}`,
-      unpaidMonthsCount > 0 ? `📌 Unpaid Months: ${unpaidMonthsCount} month(s)` : '📌 Status: All dues cleared',
+      unpaidMonthsCount > 0 ? `📌 Unpaid Vouchers: ${unpaidMonthsCount}` : '📌 Status: All dues cleared',
       '',
       unpaidFees.length > 0 ? `Pending Breakdown:\n${unpaidList}\n` : '',
       'Please submit the pending fee at your earliest convenience. Thank you!',
-      '— Administration'
+      '— Manarah Institute'
     ].filter(Boolean).join('\n');
 
-    window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+    openWhatsAppDirect({
+      phone: waPhone,
+      message: msg,
+      clientType: getStoredWhatsAppClientType(),
+    });
   };
 
   // ─── Render ────────────────────────────────────────────────────────────────
@@ -733,6 +747,7 @@ export default function StudentFeesClient({
               <button
                 onClick={() => {
                   setStudentPayErr('');
+                  setStudentPayDate(localTodayYMD());
                   setStudentPayAmount(String(totalRemaining > 0 ? totalRemaining : ''));
                   setShowStudentPay(true);
                 }}
@@ -922,7 +937,7 @@ export default function StudentFeesClient({
                           onClick={() => {
                             setPayTarget(f);
                             setPayErr('');
-                            setPayForm({ amount: String(remaining), method: 'CASH', ref: '' });
+                            setPayForm({ amount: String(remaining), method: 'CASH', ref: '', paidAt: localTodayYMD() });
                           }}
                           className="h-9 flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1F5A5C] text-white text-xs font-semibold hover:bg-[#2D7578] transition shadow-2xs"
                         >
@@ -992,26 +1007,36 @@ export default function StudentFeesClient({
         </div>
 
         {/* ══ BOTTOM ACTION BAR ══════════════════════════════════════════════ */}
-        <div className="flex flex-col sm:flex-row gap-2.5 print:hidden">
-          <PrintButton label="Print / PDF Voucher" orientation="portrait" />
+        <div className="flex flex-wrap gap-2 print:hidden">
+          <PrintButton label="Print" orientation="portrait" />
           <button
-            onClick={handleDownload}
-            className="h-11 flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#1F5A5C] text-white font-semibold text-xs sm:text-sm hover:bg-[#2D7578] transition shadow-xs"
+            type="button"
+            onClick={handleDownloadPdf}
+            className="h-11 flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1F5A5C] px-3 text-white font-semibold text-xs sm:text-sm hover:bg-[#2D7578] transition shadow-xs"
           >
-            <Download className="h-4 w-4" />
-            <span>Download CSV</span>
+            <FileText className="h-4 w-4" />
+            <span>PDF</span>
           </button>
           <button
+            type="button"
+            onClick={handleDownloadImage}
+            className="h-11 flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#334155] px-3 text-white font-semibold text-xs sm:text-sm hover:bg-[#1e293b] transition shadow-xs"
+          >
+            <ImageIcon className="h-4 w-4" />
+            <span>Image</span>
+          </button>
+          <button
+            type="button"
             onClick={handleShareSummary}
             disabled={!waPhone}
-            className={`h-11 flex flex-1 items-center justify-center gap-2 rounded-xl font-semibold text-xs sm:text-sm transition shadow-xs ${
+            className={`h-11 flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 font-semibold text-xs sm:text-sm transition shadow-xs ${
               waPhone
                 ? 'bg-[#25d366] text-white hover:brightness-105 active:scale-[0.98]'
                 : 'bg-[#f1f5f9] text-[#94a3b8] cursor-not-allowed opacity-60'
             }`}
           >
-            <Share2 className="h-4 w-4" />
-            <span>WhatsApp Statement</span>
+            <MessageCircle className="h-4 w-4" />
+            <span>WhatsApp</span>
           </button>
         </div>
       </div>
@@ -1115,20 +1140,30 @@ export default function StudentFeesClient({
               </div>
             )}
 
-            {/* Method selection */}
-            <Field label="Payment Method">
-              <select
-                className={INPUT}
-                value={studentPayMethod}
-                onChange={(e) => setStudentPayMethod(e.target.value)}
-              >
-                {METHODS.map((m) => (
-                  <option key={m} value={m}>
-                    {m.replace('_', ' ')}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            {/* Date & Method selection */}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Payment Date">
+                <input
+                  className={INPUT}
+                  type="date"
+                  value={studentPayDate}
+                  onChange={(e) => setStudentPayDate(e.target.value)}
+                />
+              </Field>
+              <Field label="Payment Method">
+                <select
+                  className={INPUT}
+                  value={studentPayMethod}
+                  onChange={(e) => setStudentPayMethod(e.target.value)}
+                >
+                  {METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {m.replace('_', ' ')}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
 
             {/* Transaction Ref */}
             <Field label="Receipt # / Reference (Optional)">
@@ -1367,19 +1402,29 @@ export default function StudentFeesClient({
                 onChange={e => setPayForm(p => ({ ...p, amount: e.target.value }))}
               />
             </Field>
-            <Field label="Payment Method">
-              <select
-                className={INPUT}
-                value={payForm.method}
-                onChange={e => setPayForm(p => ({ ...p, method: e.target.value }))}
-              >
-                {METHODS.map(m => (
-                  <option key={m} value={m}>
-                    {m.replace('_', ' ')}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Payment Date">
+                <input
+                  className={INPUT}
+                  type="date"
+                  value={payForm.paidAt}
+                  onChange={e => setPayForm(p => ({ ...p, paidAt: e.target.value }))}
+                />
+              </Field>
+              <Field label="Payment Method">
+                <select
+                  className={INPUT}
+                  value={payForm.method}
+                  onChange={e => setPayForm(p => ({ ...p, method: e.target.value }))}
+                >
+                  {METHODS.map(m => (
+                    <option key={m} value={m}>
+                      {m.replace('_', ' ')}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
             <Field label="Transaction Ref / Notes (Optional)">
               <input
                 className={INPUT}

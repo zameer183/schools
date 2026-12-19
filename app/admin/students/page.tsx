@@ -57,8 +57,38 @@ function deriveCanonicalFeeStatus(params: {
   return toCanonicalFeeStatus(params.rawStatus);
 }
 
+async function getExtraClassIdsByStudentIds(studentIds: string[]) {
+  const map = new Map<string, string[]>();
+  if (studentIds.length === 0) return map;
+  try {
+    const rows = await prisma.$queryRaw<Array<{ studentId: string; classId: string }>>`
+      SELECT "studentId", "classId" FROM "StudentClass"
+    `;
+    const idSet = new Set(studentIds);
+    for (const row of rows) {
+      if (idSet.has(row.studentId)) {
+        map.set(row.studentId, [...(map.get(row.studentId) ?? []), row.classId]);
+      }
+    }
+  } catch {
+    // StudentClass table may not exist in older setups
+  }
+  return map;
+}
+
+async function getStudentIdsInExtraClass(classId: string) {
+  try {
+    const rows = await prisma.$queryRaw<Array<{ studentId: string }>>`
+      SELECT "studentId" FROM "StudentClass" WHERE "classId" = ${classId}
+    `;
+    return rows.map((r) => r.studentId);
+  } catch {
+    return [];
+  }
+}
+
 async function getPaginatedStudentsData(where: any, monthStart: Date) {
-  const [totalStudents, active, pendingFees, newThisMonth, students, classes] = await Promise.all([
+  const [totalStudents, active, pendingFees, newThisMonth, studentsRaw, classes] = await Promise.all([
     prisma.student.count({ where }),
     prisma.student.count({ where: { user: { isActive: true } } }),
     prisma.student.count({ where: { fees: { some: { status: { in: ['OVERDUE', 'PARTIAL', 'PENDING'] } } } } }),
@@ -80,7 +110,7 @@ async function getPaginatedStudentsData(where: any, monthStart: Date) {
             feeType: true, fromDate: true, toDate: true, partialFeeSupported: true, collectOnMonthStart: true,
             status: true, updatedAt: true, payments: { select: { amountPaid: true } }
           },
-          orderBy: [{ createdAt: 'desc' }], take: 1
+          orderBy: [{ dueDate: 'desc' }, { createdAt: 'desc' }], take: 20
         }
       },
       orderBy: { user: { fullName: 'asc' } }
@@ -90,7 +120,18 @@ async function getPaginatedStudentsData(where: any, monthStart: Date) {
       orderBy: [{ name: 'asc' }, { section: 'asc' }]
     })
   ]);
-  return { totalStudents, active, pendingFees, newThisMonth, students, classes };
+  const students = [...studentsRaw].sort((a, b) =>
+    a.user.fullName.localeCompare(b.user.fullName, undefined, { sensitivity: 'base' })
+  );
+  const extraMap = await getExtraClassIdsByStudentIds(students.map((s) => s.id));
+  return {
+    totalStudents,
+    active,
+    pendingFees,
+    newThisMonth,
+    students: students.map((s) => ({ ...s, extraClassIds: extraMap.get(s.id) ?? [] })),
+    classes
+  };
 }
 
 async function StudentListContent(props: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
@@ -101,7 +142,7 @@ async function StudentListContent(props: { searchParams: Promise<{ [key: string]
   const classFilter = (searchParams.classId as string) || '';
   const statusFilter = (searchParams.status as string) || 'all';
   const view = (searchParams.view as string) || 'grid';
-  const pageSize = view === 'grid' ? 12 : 25;
+  const pageSize = classFilter ? 100 : (view === 'grid' ? 24 : 50);
 
   const monthStart = new Date();
   monthStart.setDate(1);
@@ -109,7 +150,10 @@ async function StudentListContent(props: { searchParams: Promise<{ [key: string]
 
   const where: any = {};
   if (classFilter) {
-    where.classId = classFilter;
+    const extraIds = await getStudentIdsInExtraClass(classFilter);
+    where.OR = extraIds.length > 0
+      ? [{ classId: classFilter }, { id: { in: extraIds } }]
+      : [{ classId: classFilter }];
   }
   if (statusFilter === 'active') where.user = { isActive: true };
   if (statusFilter === 'inactive') where.user = { isActive: false };
@@ -122,19 +166,31 @@ async function StudentListContent(props: { searchParams: Promise<{ [key: string]
   const { totalStudents, active, pendingFees, newThisMonth, students, classes } = data;
   
   const normalizedStudents = students.map((student) => {
-    const latestFee = student.fees?.[0];
-    const latestFeePaid = latestFee
-      ? latestFee.payments.reduce((sum: number, payment: any) => sum + Number(payment.amountPaid), 0)
-      : 0;
-    const canonicalStatus = latestFee
-      ? deriveCanonicalFeeStatus({
-          dueDate: latestFee.dueDate,
-          amount: Number(latestFee.amount),
-          discount: Number(latestFee.discount),
-          paidAmount: latestFeePaid,
-          rawStatus: String(latestFee.status)
-        })
-      : 'UNPAID';
+    const joinMonth = student.joinDate
+      ? new Date(Date.UTC(student.joinDate.getUTCFullYear(), student.joinDate.getUTCMonth(), 1))
+      : null;
+    const validFees = (student.fees ?? []).filter((fee: any) => {
+      const paid = fee.payments.reduce((sum: number, p: any) => sum + Number(p.amountPaid), 0);
+      if (paid > 0 || !joinMonth) return true;
+      const d = new Date(fee.dueDate);
+      const feeMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+      return feeMonth >= joinMonth;
+    });
+    const latestFee = validFees[0];
+    const totalRemainingAll = validFees.reduce((sum: number, f: any) => {
+      const net = Math.max(Number(f.amount) - Number(f.discount), 0);
+      const paid = f.payments.reduce((s: number, p: any) => s + Number(p.amountPaid), 0);
+      return sum + Math.max(net - paid, 0);
+    }, 0);
+    const anyPaid = validFees.some((f: any) => f.payments.some((p: any) => Number(p.amountPaid) > 0));
+    const canonicalStatus: CanonicalFeeStatus =
+      validFees.length === 0
+        ? 'UNPAID'
+        : totalRemainingAll <= 0
+          ? 'PAID'
+          : anyPaid
+            ? 'PARTIAL'
+            : 'UNPAID';
     const normalizedWhatsApp =
       normalizeWhatsAppPk(student.whatsApp) ?? normalizeWhatsAppPk(student.guardianPhone) ?? null;
 
@@ -148,9 +204,9 @@ async function StudentListContent(props: { searchParams: Promise<{ [key: string]
       feeStatus: canonicalStatus,
       lastActivityAt:
         student.attendance?.[0]?.date ??
-        student.fees?.[0]?.updatedAt ??
+        latestFee?.updatedAt ??
         student.updatedAt,
-      fees: (student.fees ?? []).map((fee: any) => {
+      fees: validFees.map((fee: any) => {
         const dueDateObj = new Date(fee.dueDate);
         const totalPaid = fee.payments.reduce((sum: number, payment: any) => sum + Number(payment.amountPaid), 0);
         const status = deriveCanonicalFeeStatus({

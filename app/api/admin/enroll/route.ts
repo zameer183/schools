@@ -118,6 +118,19 @@ type EnrollmentInput = {
     partialFeeSupported: boolean;
     collectOnMonthStart: boolean;
   };
+  additionalFeeCreates: Array<{
+    title: string;
+    dueDate: Date;
+    amount: number;
+    discount: number;
+    feeCategory: string | null;
+    feeType: string | null;
+    fromDate: Date | null;
+    toDate: Date | null;
+    status: PaymentStatus;
+    partialFeeSupported: boolean;
+    collectOnMonthStart: boolean;
+  }>;
 };
 
 async function createEnrollmentViaSupabaseRest(input: EnrollmentInput) {
@@ -215,6 +228,30 @@ async function createEnrollmentViaSupabaseRest(input: EnrollmentInput) {
         }
       });
 
+      for (const extraFee of input.additionalFeeCreates) {
+        await supabaseRest('Fee', { select: 'id' }, {
+          method: 'POST',
+          prefer: 'return=minimal',
+          body: {
+            id: randomUUID(),
+            studentId,
+            title: extraFee.title,
+            dueDate: extraFee.dueDate.toISOString(),
+            amount: extraFee.amount,
+            discount: extraFee.discount,
+            feeCategory: extraFee.feeCategory,
+            feeType: extraFee.feeType,
+            fromDate: extraFee.fromDate?.toISOString() ?? null,
+            toDate: extraFee.toDate?.toISOString() ?? null,
+            status: extraFee.status,
+            partialFeeSupported: extraFee.partialFeeSupported,
+            collectOnMonthStart: extraFee.collectOnMonthStart,
+            createdAt: now,
+            updatedAt: now
+          }
+        });
+      }
+
       for (const classId of input.additionalClassIds.filter((extraClassId) => extraClassId !== input.classId)) {
         await supabaseRest('StudentClass', { select: 'id' }, {
           method: 'POST',
@@ -258,7 +295,7 @@ export async function POST(req: NextRequest) {
       fullName, dateOfBirth, email, phone,
       classId, guardianPhone, guardianEmail,
       fatherName, gender, aadharNo, rollNumber,
-      additionalClassIds,
+      additionalClassIds, additionalClassFees,
       whatsApp, schoolName, joinDate, currentAddress, address,
       feeTitle, feeAmount, feeDiscount, feeDueDate,
       feeCategory, feeType, fromDate, toDate,
@@ -310,6 +347,29 @@ export async function POST(req: NextRequest) {
       useRestFallback = true;
     }
 
+    const primaryClassMeta = useRestFallback
+      ? null
+      : await prisma.class.findUnique({ where: { id: classId }, select: { name: true, section: true } }).catch(() => null);
+    const primaryClassLabel = primaryClassMeta ? `${primaryClassMeta.name} ${primaryClassMeta.section}`.trim() : '';
+
+    const normalizedAdditionalFeesInput = Array.isArray(additionalClassFees)
+      ? additionalClassFees
+          .map((item: any) => ({
+            classId: String(item?.classId ?? '').trim(),
+            title: String(item?.title ?? '').trim(),
+            amount: Number(item?.amount ?? 0),
+            discount: Math.max(Number(item?.discount ?? 0) || 0, 0),
+          }))
+          .filter((item) => item.classId && Number.isFinite(item.amount) && item.amount > 0)
+      : [];
+
+    const resolvedPrimaryFeeTitle =
+      normalizedAdditionalClassIds.length > 0 &&
+      primaryClassLabel &&
+      (!feeTitle || String(feeTitle).trim() === 'Monthly Tuition Fee')
+        ? `Monthly Tuition Fee - ${primaryClassLabel}`
+        : String(feeTitle || (normalizedFeeAmount <= 0 ? 'Free Student' : 'Monthly Tuition Fee'));
+
     const dueDate = monthStart(feeDueDate ? new Date(feeDueDate) : new Date());
     if (Number.isNaN(dueDate.getTime())) {
       return NextResponse.json({ error: 'Valid fee due date is required' }, { status: 400 });
@@ -318,7 +378,7 @@ export async function POST(req: NextRequest) {
     const passwordHash = await hash('Pass@123', 12);
     const resolvedCurrentAddress = currentAddress ?? address ?? null;
     const feeCreateData = {
-      title: String(feeTitle || (normalizedFeeAmount <= 0 ? 'Free Student' : 'Monthly Tuition Fee')),
+      title: resolvedPrimaryFeeTitle,
       dueDate,
       amount: normalizedFeeAmount,
       discount: normalizedFeeDiscount,
@@ -330,6 +390,19 @@ export async function POST(req: NextRequest) {
       partialFeeSupported: Boolean(partialFeeSupported),
       collectOnMonthStart: Boolean(collectOnMonthStart),
     };
+    const additionalFeeCreates = normalizedAdditionalFeesInput.map((item) => ({
+      title: item.title || 'Additional Program Fee',
+      dueDate,
+      amount: item.amount,
+      discount: Math.min(item.discount, item.amount),
+      feeCategory: feeCategory || 'TUITION',
+      feeType: feeType || 'MONTHLY',
+      fromDate: fromDate ? new Date(fromDate) : null,
+      toDate: toDate ? new Date(toDate) : null,
+      status: PaymentStatus.PENDING,
+      partialFeeSupported: Boolean(partialFeeSupported),
+      collectOnMonthStart: Boolean(collectOnMonthStart),
+    }));
     const enrollmentInput: EnrollmentInput = {
       fullName,
       dateOfBirth,
@@ -348,7 +421,8 @@ export async function POST(req: NextRequest) {
       joinDate,
       resolvedCurrentAddress,
       passwordHash,
-      feeCreateData
+      feeCreateData,
+      additionalFeeCreates
     };
 
     if (useRestFallback) {
@@ -385,7 +459,7 @@ export async function POST(req: NextRequest) {
                 schoolName: schoolName || null,
                 joinDate: joinDate ? new Date(joinDate) : null,
                 fees: {
-                  create: feeCreateData
+                  create: [feeCreateData, ...additionalFeeCreates]
                 }
               },
             },

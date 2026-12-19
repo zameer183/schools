@@ -27,7 +27,7 @@ export default async function AdminClassesPage() {
     }),
     prisma.teacher.findMany({
       select: { id: true, user: { select: { fullName: true } } },
-      orderBy: { createdAt: 'desc' }
+      orderBy: { user: { fullName: 'asc' } }
     })
   ]);
 

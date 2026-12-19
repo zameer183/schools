@@ -177,7 +177,7 @@ async function getAttendanceData(
               select: { status: true }
             }
           },
-          orderBy: [{ admissionNo: 'asc' }],
+          orderBy: { user: { fullName: 'asc' } },
           take: selectedClassId ? 150 : pageSize,
           skip: selectedClassId ? 0 : skip
         }),
@@ -187,7 +187,7 @@ async function getAttendanceData(
             userId: true,
             user: { select: { fullName: true } }
           },
-          orderBy: [{ createdAt: 'asc' }],
+          orderBy: { user: { fullName: 'asc' } },
           take: 500
         }),
         staffAttendanceEnabled

@@ -26,6 +26,20 @@ function deriveStatus(net: number, paid: number): PaymentStatus {
   return PaymentStatus.PENDING;
 }
 
+function resolvePaidAt(value: unknown): Date {
+  if (typeof value !== 'string' || !value.trim()) return new Date();
+  const trimmed = value.trim();
+  const ymd = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) {
+    const now = new Date();
+    const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (trimmed === todayLocal) return now;
+    return new Date(Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), 12, 0, 0, 0));
+  }
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
 export async function GET(request: Request) {
   const auth = await ensureApiRole([UserRole.ADMIN, UserRole.PARENT, UserRole.STUDENT]);
   if (!auth.authorized) return auth.response;
@@ -147,10 +161,11 @@ export async function PUT(request: Request) {
   }
 
   // Add payment
-  const { feeId, studentId, amountPaid, method, transactionRef, parentId, allocateToOldest = true } = body;
+  const { feeId, studentId, amountPaid, method, transactionRef, parentId, paidAt, allocateToOldest = true } = body;
   if (!Object.values(TransactionType).includes(method)) {
     return NextResponse.json({ error: 'Invalid transaction method' }, { status: 400 });
   }
+  const resolvedPaidAt = resolvePaidAt(paidAt);
 
   const amountToAllocate = Number(amountPaid);
   if (!Number.isFinite(amountToAllocate) || amountToAllocate <= 0) {
@@ -218,6 +233,7 @@ export async function PUT(request: Request) {
             feeId: targetFee.id,
             amountPaid: appliedAmount,
             method,
+            paidAt: resolvedPaidAt,
             transactionRef: transactionRef || null,
             parentId
           }
@@ -248,6 +264,7 @@ export async function PUT(request: Request) {
             feeId: sourceFee.id,
             amountPaid: appliedAmount,
             method,
+            paidAt: resolvedPaidAt,
             transactionRef: transactionRef || null,
             parentId
           }
@@ -312,6 +329,7 @@ export async function PUT(request: Request) {
             feeId: targetFee.id,
             amountPaid: appliedAmount,
             method,
+            paidAt: resolvedPaidAt,
             transactionRef: transactionRef || 'ADVANCE_PAYMENT',
             parentId
           }

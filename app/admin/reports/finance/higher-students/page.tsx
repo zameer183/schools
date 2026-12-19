@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { PrintButton } from '@/components/reports/print-button';
+import { ReportExportButtons } from '@/components/reports/report-export-buttons';
 import type { Prisma } from '@prisma/client';
 
 export const dynamic = 'force-dynamic';
@@ -163,15 +164,41 @@ export default async function HigherStudentsFinanceReportPage({ searchParams }: 
       </div>
 
       <div className="rounded-2xl bg-white p-4 shadow-[0_4px_12px_rgba(0,0,0,0.08)] sm:p-6">
-        <div className="mb-3 flex items-center justify-between gap-2 print:hidden">
-          <a
-            href={`/api/reports/export?type=finance-higher&month=${monthKey}${selectedClassId !== 'all' ? `&classId=${selectedClassId}` : ''}`}
-            download
-            className="inline-flex h-10 items-center rounded-xl bg-[#f0f2f5] px-3 text-xs font-semibold text-[#2c3e50] hover:bg-[#e8ecf0]"
-          >
-            Download CSV
-          </a>
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-2 print:hidden">
           <PrintButton />
+          <ReportExportButtons
+            payload={{
+              title: 'Higher Students Finance Report',
+              subtitle: `Month: ${label}`,
+              meta: [
+                { label: 'Total Students', value: String(totalStudents) },
+                { label: 'Paid / Unpaid', value: `${paidStudents} Paid / ${unpaidStudents} Unpaid` },
+                { label: 'Total Fee', value: `Rs. ${totalFee.toLocaleString('en-PK')}` },
+                { label: 'Total Unpaid', value: `Rs. ${totalUnpaid.toLocaleString('en-PK')}` },
+              ],
+              columns: ['Student Name', 'Class', 'Fee', 'Paid', 'Unpaid', 'Status'],
+              rows: [
+                ...rows.map((row) => [
+                  row.name,
+                  row.className,
+                  `Rs. ${row.fee.toLocaleString('en-PK')}`,
+                  `Rs. ${row.paid.toLocaleString('en-PK')}`,
+                  `Rs. ${row.unpaid.toLocaleString('en-PK')}`,
+                  row.unpaid > 0 ? 'UNPAID' : 'PAID',
+                ]),
+                [
+                  'Overall Total',
+                  '',
+                  `Rs. ${totalFee.toLocaleString('en-PK')}`,
+                  `Rs. ${totalPaid.toLocaleString('en-PK')}`,
+                  `Rs. ${totalUnpaid.toLocaleString('en-PK')}`,
+                  'Totals',
+                ],
+              ],
+              fileNameBase: `higher-students-finance-${monthKey}`,
+              orientation: 'landscape',
+            }}
+          />
         </div>
 
         <div className="hidden print:block border-b border-[#e5e7eb] pb-2 mb-3">

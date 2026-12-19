@@ -165,8 +165,8 @@ const getCachedReportsData = async (
           class: { select: { name: true, section: true } },
           fees: { select: { status: true, amount: true, discount: true }, orderBy: { dueDate: 'desc' }, take: 3 }
         },
-        orderBy: { createdAt: 'desc' },
-        take: 8
+        orderBy: { user: { fullName: 'asc' } },
+        take: 25
       }),
       prisma.studentProgress.findMany({
         where: progressFilter,

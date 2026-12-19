@@ -323,6 +323,7 @@ export default function EnrollStudentPage() {
     feeDueDate: (() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); })(),
     partialFeeSupported: false, collectOnMonthStart: false
   });
+  const [additionalFees, setAdditionalFees] = useState<Record<string, { title: string; amount: string; discount: string }>>({});
 
   useEffect(() => {
     fetch('/api/classes', { cache: 'no-store', credentials: 'same-origin' })
@@ -428,6 +429,20 @@ export default function EnrollStudentPage() {
           rollNumber:  form3.rollNumber || null,
           classId:     form3.classId,
           additionalClassIds: form3.additionalClassIds.filter(Boolean),
+          additionalClassFees: form3.additionalClassIds
+            .filter(Boolean)
+            .map((cId) => {
+              const cls = classes.find((c) => c.id === cId);
+              const entry = additionalFees[cId];
+              const fallbackTitle = cls ? `Monthly Tuition Fee - ${cls.name} ${cls.section}`.trim() : 'Additional Program Fee';
+              return {
+                classId: cId,
+                title: entry?.title?.trim() || fallbackTitle,
+                amount: Number(entry?.amount || 0),
+                discount: Number(entry?.discount || 0),
+              };
+            })
+            .filter((item) => Number.isFinite(item.amount) && item.amount > 0),
           joinDate:    form3.joinDate,
           feeCategory: form4.feeCategory,
           feeType:     form4.feeType,
@@ -893,6 +908,64 @@ export default function EnrollStudentPage() {
                   {errors.feeDueDate && <p className="mt-1.5 flex items-center gap-1 text-xs text-[#ef4444]"><span>⚠</span>{errors.feeDueDate}</p>}
                 </div>
               </div>
+
+              {/* Additional Program Fees (shown when enrolled in >1 class/program) */}
+              {form3.additionalClassIds.filter(Boolean).length > 0 && (
+                <div className="space-y-3 rounded-xl border border-[#cce5e2] bg-[#f0fdf9] p-4">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#0F4F4A]">
+                      Additional Program Fees ({form3.additionalClassIds.filter(Boolean).length})
+                    </p>
+                    <p className="text-xs text-[#475569]">
+                      Set separate monthly fee for each extra program so both programs show separately in Finance.
+                    </p>
+                  </div>
+                  {form3.additionalClassIds.filter(Boolean).map((extraId) => {
+                    const cls = classes.find((c) => c.id === extraId);
+                    const clsLabel = cls ? `${cls.name} ${cls.section}`.trim() : 'Additional Class';
+                    const defaultTitle = `Monthly Tuition Fee - ${clsLabel}`;
+                    const current = additionalFees[extraId] ?? { title: defaultTitle, amount: '', discount: '0' };
+                    return (
+                      <div key={extraId} className="space-y-2.5 rounded-xl bg-white p-3.5 border border-[#d1fae5]">
+                        <p className="text-xs font-bold text-[#0f172a]">{clsLabel}</p>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          <div className="sm:col-span-2">
+                            <label className={labelCls}>Program Fee Title</label>
+                            <input
+                              value={current.title}
+                              onChange={(e) =>
+                                setAdditionalFees((prev) => ({
+                                  ...prev,
+                                  [extraId]: { ...current, title: e.target.value }
+                                }))
+                              }
+                              placeholder={defaultTitle}
+                              className={inputCls()}
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Fee Amount (PKR)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={current.amount}
+                              onChange={(e) =>
+                                setAdditionalFees((prev) => ({
+                                  ...prev,
+                                  [extraId]: { ...current, amount: e.target.value }
+                                }))
+                              }
+                              placeholder="0"
+                              className={inputCls()}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Toggles */}
               <div className="space-y-3 rounded-xl bg-[#f8fafc] p-4">

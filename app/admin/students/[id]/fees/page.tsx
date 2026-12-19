@@ -234,7 +234,7 @@ async function loadFeesViaPrisma(studentId: string): Promise<FeesPayload | null>
   if (!student) return null;
 
   const joinMonth = student.joinDate
-    ? new Date(student.joinDate.getFullYear(), student.joinDate.getMonth(), 1)
+    ? new Date(Date.UTC(student.joinDate.getUTCFullYear(), student.joinDate.getUTCMonth(), 1))
     : null;
 
   const validFees = fees.filter((f) => {
@@ -242,14 +242,14 @@ async function loadFeesViaPrisma(studentId: string): Promise<FeesPayload | null>
     const paid = f.payments.reduce((s, p) => s + Number(p.amountPaid), 0);
     if (paid > 0) return true;
     const feeDate = f.dueDate instanceof Date ? f.dueDate : new Date(f.dueDate);
-    const feeMonth = new Date(feeDate.getFullYear(), feeDate.getMonth(), 1);
+    const feeMonth = new Date(Date.UTC(feeDate.getUTCFullYear(), feeDate.getUTCMonth(), 1));
     return feeMonth >= joinMonth;
   });
 
   if (joinMonth) {
     prisma.fee.deleteMany({
       where: {
-        studentId: id,
+        studentId,
         payments: { none: {} },
         status: { in: ['PENDING', 'OVERDUE', 'PARTIAL'] },
         dueDate: { lt: joinMonth }
@@ -261,7 +261,7 @@ async function loadFeesViaPrisma(studentId: string): Promise<FeesPayload | null>
   const deduplicatedFees: typeof validFees = [];
   for (const f of validFees) {
     const feeDate = f.dueDate instanceof Date ? f.dueDate : new Date(f.dueDate);
-    const mKey = `${feeDate.getFullYear()}-${feeDate.getMonth()}`;
+    const mKey = `${feeDate.getUTCFullYear()}-${feeDate.getUTCMonth()}::${f.title.trim().toLowerCase()}`;
     const paid = f.payments.reduce((s, p) => s + Number(p.amountPaid), 0);
     if (paid > 0) {
       deduplicatedFees.push(f);

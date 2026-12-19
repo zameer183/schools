@@ -84,11 +84,11 @@ export default async function ClassAttendanceReportPage({ searchParams }: PagePr
       if (group.status === 'EXCUSED') overallLeave += group._count.status;
     }
 
-    // 2. Fetch paginated students for the current page
+    // 2. Fetch paginated students for the current page (sorted A-Z)
     const students = await prisma.student.findMany({
       where: { classId: selectedClassRaw.id },
       select: { id: true, rollNumber: true, user: { select: { fullName: true } } },
-      orderBy: { rollNumber: 'asc' },
+      orderBy: { user: { fullName: 'asc' } },
       skip: (page - 1) * pageSize,
       take: pageSize
     });

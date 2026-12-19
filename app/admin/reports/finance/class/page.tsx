@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { PrintButton } from '@/components/reports/print-button';
+import { ReportExportButtons } from '@/components/reports/report-export-buttons';
 
 export const dynamic = 'force-dynamic';
 
@@ -155,15 +156,39 @@ export default async function ClassFinanceReportPage({ searchParams }: PageProps
 
       {selectedClass ? (
         <div className="rounded-2xl bg-white p-4 shadow-[0_4px_12px_rgba(0,0,0,0.08)] sm:p-6">
-          <div className="mb-3 flex justify-end gap-2 print:hidden">
+          <div className="mb-3 flex flex-wrap justify-end gap-2 print:hidden">
             <PrintButton label="Print / PDF" />
-            <a
-              href={`/api/reports/export?type=finance-class&classId=${selectedClass.id}&month=${monthKey}`}
-              download
-              className="inline-flex h-10 items-center rounded-xl bg-[#f0f2f5] px-3 text-xs font-semibold text-[#2c3e50] hover:bg-[#e8ecf0]"
-            >
-              Download CSV
-            </a>
+            <ReportExportButtons
+              payload={{
+                title: `Class Finance Report - ${selectedClass.name} ${selectedClass.section}`,
+                subtitle: `Month: ${label}`,
+                meta: [
+                  { label: 'Class', value: `${selectedClass.name} ${selectedClass.section}` },
+                  { label: 'Paid / Unpaid', value: `${paidStudents} Paid / ${unpaidStudents} Unpaid` },
+                  { label: 'Total Fee', value: `Rs. ${totalFee.toLocaleString('en-PK')}` },
+                  { label: 'Total Unpaid', value: `Rs. ${totalUnpaid.toLocaleString('en-PK')}` },
+                ],
+                columns: ['Student Name', 'Fee', 'Paid', 'Unpaid', 'Status'],
+                rows: [
+                  ...rows.map((row) => [
+                    row.name,
+                    `Rs. ${row.fee.toLocaleString('en-PK')}`,
+                    `Rs. ${row.paid.toLocaleString('en-PK')}`,
+                    `Rs. ${row.unpaid.toLocaleString('en-PK')}`,
+                    row.unpaid > 0 ? 'UNPAID' : 'PAID',
+                  ]),
+                  [
+                    'Class Total',
+                    `Rs. ${totalFee.toLocaleString('en-PK')}`,
+                    `Rs. ${totalPaid.toLocaleString('en-PK')}`,
+                    `Rs. ${totalUnpaid.toLocaleString('en-PK')}`,
+                    'Totals',
+                  ],
+                ],
+                fileNameBase: `class-finance-${selectedClass.name}-${monthKey}`.toLowerCase().replace(/\s+/g, '-'),
+                orientation: 'portrait',
+              }}
+            />
           </div>
           <div className="grid gap-3 sm:grid-cols-4">
             <SummaryBox label="Class" value={`${selectedClass.name} ${selectedClass.section}`} tone="neutral" />

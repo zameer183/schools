@@ -507,14 +507,14 @@ async function loadProfileViaPrisma(id: string): Promise<ViewModel | null> {
   const teachersById = new Map(teachers.map((teacher) => [teacher.id, teacher]));
 
   const joinMonth = student.joinDate
-    ? new Date(student.joinDate.getFullYear(), student.joinDate.getMonth(), 1)
+    ? new Date(Date.UTC(student.joinDate.getUTCFullYear(), student.joinDate.getUTCMonth(), 1))
     : null;
 
   const validFees = fees.filter((fee) => {
     if (!joinMonth) return true;
     const totalPaid = fee.payments.reduce((sum, p) => sum + Number(p.amountPaid), 0);
     if (totalPaid > 0) return true;
-    const feeMonth = new Date(fee.dueDate.getFullYear(), fee.dueDate.getMonth(), 1);
+    const feeMonth = new Date(Date.UTC(fee.dueDate.getUTCFullYear(), fee.dueDate.getUTCMonth(), 1));
     return feeMonth >= joinMonth;
   });
 
@@ -533,7 +533,7 @@ async function loadProfileViaPrisma(id: string): Promise<ViewModel | null> {
   const deduplicatedFees: typeof validFees = [];
   for (const f of validFees) {
     const feeDate = f.dueDate instanceof Date ? f.dueDate : new Date(f.dueDate);
-    const mKey = `${feeDate.getFullYear()}-${feeDate.getMonth()}`;
+    const mKey = `${feeDate.getUTCFullYear()}-${feeDate.getUTCMonth()}::${f.title.trim().toLowerCase()}`;
     const paid = f.payments.reduce((s, p) => s + Number(p.amountPaid), 0);
     if (paid > 0) {
       deduplicatedFees.push(f);

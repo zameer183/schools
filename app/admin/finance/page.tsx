@@ -266,7 +266,7 @@ export default async function AdminFinancePage({ searchParams }: AdminFinancePag
       : 'all';
   const selectedClassId = params.classId ?? 'all';
   const searchValue = params.search ?? '';
-  const selectedSort = params.sort ?? 'dueDate';
+  const selectedSort = params.sort ?? 'name';
   const selectedFrom = (params.from ?? '').trim();
   const selectedTo = (params.to ?? '').trim();
   const selectedMonth = /^\d{4}-\d{2}$/.test((params.month ?? '').trim()) ? (params.month ?? '').trim() : '';

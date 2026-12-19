@@ -53,7 +53,7 @@ export default async function ClassDetailsPage({ params }: ClassDetailsPageProps
           fees: { select: { id: true, title: true, status: true, amount: true, dueDate: true }, orderBy: { dueDate: 'desc' }, take: 8 },
           progressLogs: { select: { date: true, ayahFrom: true, ayahTo: true, notes: true }, orderBy: { date: 'desc' }, take: 1 }
         },
-        orderBy: { createdAt: 'desc' }
+        orderBy: { user: { fullName: 'asc' } }
       }
     }
   });
@@ -84,7 +84,9 @@ export default async function ClassDetailsPage({ params }: ClassDetailsPageProps
     }).catch(() => []);
   }
 
-  const allStudents = [...klass.students, ...extraStudents];
+  const allStudents = [...klass.students, ...extraStudents].sort((a, b) =>
+    a.user.fullName.localeCompare(b.user.fullName, undefined, { sensitivity: 'base' })
+  );
 
   const serialized = {
     ...klass,

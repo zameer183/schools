@@ -187,18 +187,35 @@ export async function runFeeAutomation(targetDate = new Date(), filterStudentId?
       continue;
     }
 
-    const latestTuitionFee =
-      student.fees.find(
-        (f) =>
-          f.feeCategory === 'TUITION' ||
-          f.title.toLowerCase().includes('tuition') ||
-          f.title.toLowerCase().includes('monthly')
-      ) || student.fees[0];
+    const tuitionTemplates = student.fees.filter(
+      (f) =>
+        f.feeCategory === 'TUITION' ||
+        f.title.toLowerCase().includes('tuition') ||
+        f.title.toLowerCase().includes('monthly')
+    );
+
+    const latestTuitionFee = tuitionTemplates[0] || student.fees[0];
 
     const amount = latestTuitionFee ? Number(latestTuitionFee.amount) : 2500;
     const discount = latestTuitionFee ? Number(latestTuitionFee.discount) : 0;
     const feeCategory = latestTuitionFee?.feeCategory || 'TUITION';
     const feeType = latestTuitionFee?.feeType || 'MONTHLY';
+
+    // Identify distinct program suffixes (e.g. "Monthly Tuition Fee - Hifz Program S1 C1")
+    const programSuffixes = Array.from(
+      new Set(
+        tuitionTemplates
+          .map((f) => {
+            const cleaned = f.title
+              .replace(/^Monthly Tuition Fee\s*[-–]?\s*/i, '')
+              .replace(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}\b/gi, '')
+              .replace(/[-–]\s*$/g, '')
+              .trim();
+            return cleaned;
+          })
+          .filter(Boolean)
+      )
+    );
 
     // Clean up unpaid phantom fees prior to the student's start month
     await prisma.fee.deleteMany({
@@ -220,36 +237,72 @@ export async function runFeeAutomation(targetDate = new Date(), filterStudentId?
       const monthStart = new Date(Date.UTC(year, month, 1, 0, 0, 0, 0));
       const monthLabel = monthStart.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-      const existing = student.fees.some((f) => {
-        const d = new Date(f.dueDate);
-        return (
-          (d.getFullYear() === year && d.getMonth() === month) ||
-          (d.getUTCFullYear() === year && d.getUTCMonth() === month)
-        );
-      });
+      if (programSuffixes.length > 1) {
+        for (const prog of programSuffixes) {
+          const progTemplate = tuitionTemplates.find((f) => f.title.includes(prog)) || latestTuitionFee;
+          const progAmt = progTemplate ? Number(progTemplate.amount) : amount;
+          const progDisc = progTemplate ? Number(progTemplate.discount) : discount;
+          const targetTitle = `Monthly Tuition Fee - ${prog} (${monthLabel})`;
+          const existingProg = student.fees.some((f) => {
+            const d = new Date(f.dueDate);
+            const sameMonth = (d.getFullYear() === year && d.getMonth() === month) || (d.getUTCFullYear() === year && d.getUTCMonth() === month);
+            return sameMonth && f.title.toLowerCase().includes(prog.toLowerCase());
+          });
 
-      if (existing) {
-        skipped++;
-      } else {
-        const isPastMonth = monthStart < currentMonthStart;
-        const initialStatus = isPastMonth ? PaymentStatus.OVERDUE : PaymentStatus.PENDING;
-
-        const newFee = await prisma.fee.create({
-          data: {
-            studentId: student.id,
-            title: `Monthly Tuition Fee - ${monthLabel}`,
-            dueDate: monthStart,
-            amount,
-            discount,
-            feeCategory,
-            feeType,
-            partialFeeSupported: true,
-            collectOnMonthStart: true,
-            status: initialStatus
+          if (existingProg) {
+            skipped++;
+          } else {
+            const isPastMonth = monthStart < currentMonthStart;
+            const newFee = await prisma.fee.create({
+              data: {
+                studentId: student.id,
+                title: targetTitle,
+                dueDate: monthStart,
+                amount: progAmt,
+                discount: progDisc,
+                feeCategory,
+                feeType,
+                partialFeeSupported: true,
+                collectOnMonthStart: true,
+                status: isPastMonth ? PaymentStatus.OVERDUE : PaymentStatus.PENDING
+              }
+            });
+            student.fees.push(newFee);
+            created++;
           }
+        }
+      } else {
+        const existing = student.fees.some((f) => {
+          const d = new Date(f.dueDate);
+          return (
+            (d.getFullYear() === year && d.getMonth() === month) ||
+            (d.getUTCFullYear() === year && d.getUTCMonth() === month)
+          );
         });
-        student.fees.push(newFee);
-        created++;
+
+        if (existing) {
+          skipped++;
+        } else {
+          const isPastMonth = monthStart < currentMonthStart;
+          const initialStatus = isPastMonth ? PaymentStatus.OVERDUE : PaymentStatus.PENDING;
+
+          const newFee = await prisma.fee.create({
+            data: {
+              studentId: student.id,
+              title: `Monthly Tuition Fee - ${monthLabel}`,
+              dueDate: monthStart,
+              amount,
+              discount,
+              feeCategory,
+              feeType,
+              partialFeeSupported: true,
+              collectOnMonthStart: true,
+              status: initialStatus
+            }
+          });
+          student.fees.push(newFee);
+          created++;
+        }
       }
 
       month++;
